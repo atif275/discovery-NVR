@@ -1,0 +1,4 @@
+venv/
+channel-feed/image/
+nvr_discovery_results.csv
+results.txt
