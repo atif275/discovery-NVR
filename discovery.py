@@ -16,11 +16,14 @@ NVR_PORTS = [554, 8554, 5540]
 
 
 def identify_ip_range():
+    print("Identifying local IP range...")
     result = subprocess.run(['ip', 'addr'], capture_output=True, text=True)
     for line in result.stdout.split('\n'):
         if 'inet ' in line and not '127.0.0.1' in line:
             ip = line.split()[1]
-            return ip.split('/')[0] + '/24'
+            ip_range = ip.split('/')[0] + '/24'
+            print(f"✓ Identified IP range: {ip_range}")
+            return ip_range
     return None
 
 
@@ -35,31 +38,51 @@ def scan_specific_ports(ip, ports):
             sock.close()
         except socket.error:
             pass
+    if open_ports:
+        print(f"  ✓ Found open ports on {ip}: {open_ports}")
     return open_ports
 
 
 def scan_network_with_ports(ip_range):
+    print(f"\nScanning network {ip_range} for NVR devices...")
+    print(f"Scanning ports: {NVR_PORTS}")
     arp_request = scapy.ARP(pdst=ip_range)
     broadcast = scapy.Ether(dst='ff:ff:ff:ff:ff:ff')
     arp_request_broadcast = broadcast/arp_request
     answered_list = scapy.srp(arp_request_broadcast, timeout=1, verbose=False)[0]
 
+    print(f"Found {len(answered_list)} active devices on network")
     scan_results = {}
     for element in answered_list:
         ip = element[1].psrc
+        print(f"Scanning ports on {ip}...")
         open_ports = scan_specific_ports(ip, NVR_PORTS)
         if open_ports:
             scan_results[ip] = open_ports
+    
+    if scan_results:
+        print(f"\n✓ Found {len(scan_results)} NVR device(s) with open ports:")
+        for ip, ports in scan_results.items():
+            print(f"  - {ip}:{ports}")
+    else:
+        print("\n✗ No NVR devices found with open ports")
     return scan_results
 
 
 def attempt_channel_discovery(ip, port):
+    print(f"\nDiscovering channels on {ip}:{port}...")
     active_channels = []
     for substream in SUBSTREAM_FORMATS:
+        print(f"  Testing substream format: {substream}")
         for i in range(1, 33):
             rtsp_url = f'rtsp://{USERNAME}:{PASSWORD}@{ip}:{port}{substream.format(i)}'
             if test_rtsp_stream(rtsp_url):
+                print(f"    ✓ Channel {i} is active")
                 active_channels.append(i)
+    if active_channels:
+        print(f"  ✓ Found {len(active_channels)} active channel(s): {active_channels}")
+    else:
+        print(f"  ✗ No active channels found")
     return active_channels
 
 
@@ -72,30 +95,43 @@ def test_rtsp_stream(rtsp_url):
 
 
 def main():
+    print("=" * 70)
+    print("NVR Discovery Tool")
+    print("=" * 70)
+    
     ip_range = identify_ip_range()
     if not ip_range:
-        print("Failed to identify IP range.")
+        print("✗ Failed to identify IP range.")
         return
 
     scan_results = scan_network_with_ports(ip_range)
     final_results = []
 
-    for ip, ports in scan_results.items():
-        for port in ports:
-            active_channels = attempt_channel_discovery(ip, port)
-            if active_channels:
-                for substream in SUBSTREAM_FORMATS:
-                    max_channels = len(active_channels)
-                    final_results.append({
-                        'username': USERNAME,
-                        'password': PASSWORD,
-                        'ip_address': ip,
-                        'port': port,
-                        'max_channels': max_channels,
-                        'substream_format': substream,
-                        'channels': active_channels
-                    })
+    if scan_results:
+        print("\n" + "=" * 70)
+        print("Starting channel discovery...")
+        print("=" * 70)
+        
+        for ip, ports in scan_results.items():
+            for port in ports:
+                active_channels = attempt_channel_discovery(ip, port)
+                if active_channels:
+                    for substream in SUBSTREAM_FORMATS:
+                        max_channels = len(active_channels)
+                        final_results.append({
+                            'username': USERNAME,
+                            'password': PASSWORD,
+                            'ip_address': ip,
+                            'port': port,
+                            'max_channels': max_channels,
+                            'substream_format': substream,
+                            'channels': active_channels
+                        })
 
+    print("\n" + "=" * 70)
+    print("Saving results...")
+    print("=" * 70)
+    
     with open('nvr_discovery_results.csv', mode='w') as file:
         writer = csv.DictWriter(file, fieldnames=[
             'username', 'password', 'ip_address', 'port', 'max_channels', 
@@ -105,7 +141,9 @@ def main():
         for result in final_results:
             writer.writerow(result)
 
-    print("Discovery complete. Results saved to nvr_discovery_results.csv")
+    print(f"✓ Discovery complete. Found {len(final_results)} result(s).")
+    print(f"✓ Results saved to nvr_discovery_results.csv")
+    print("=" * 70)
 
 
 if __name__ == "__main__":

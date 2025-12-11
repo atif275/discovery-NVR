@@ -99,7 +99,10 @@ const udp = sendProbe(async (device) => {
 
             const mediaUris: Set<string> = new Set()
 
-            for (const profile of Profiles) {
+            // Ensure Profiles is always an array
+            const profilesArray = Array.isArray(Profiles) ? Profiles : [Profiles].filter(Boolean)
+
+            for (const profile of profilesArray) {
               for (const protocol of ['RTSP', 'UDP', 'HTTP'] as const) {
                 try {
                   const { MediaUri } = await getStreamUri(Capabilities.Media.XAddr, {
@@ -110,8 +113,13 @@ const udp = sendProbe(async (device) => {
                       profile.VideoSourceConfiguration?.['@_token'],
                   })
 
-                  mediaUris.add(MediaUri.Uri)
-                } catch (_) {}
+                  const uri = typeof MediaUri.Uri === 'string' ? MediaUri.Uri : String(MediaUri.Uri)
+                  if (uri && uri !== 'undefined') {
+                    mediaUris.add(uri)
+                  }
+                } catch (e: any) {
+                  // Silently skip failed stream URI requests
+                }
               }
             }
 
