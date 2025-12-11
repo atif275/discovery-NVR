@@ -100,22 +100,33 @@ const udp = sendProbe(async (device) => {
             const mediaUris: Set<string> = new Set()
 
             // Ensure Profiles is always an array
-            const profilesArray = Array.isArray(Profiles) ? Profiles : [Profiles].filter(Boolean)
+            const profilesArray = Array.isArray(Profiles) ? Profiles : Profiles ? [Profiles] : []
+            
+            if (profilesArray.length === 0) {
+              console.log(yellow(prefix(3) + 'No profiles found for this device'))
+            }
 
             for (const profile of profilesArray) {
+              const profileToken = profile.VideoEncoderConfiguration?.['@_token'] ||
+                profile.VideoSourceConfiguration?.['@_token']
+              
+              if (!profileToken) {
+                continue
+              }
+
               for (const protocol of ['RTSP', 'UDP', 'HTTP'] as const) {
                 try {
                   const { MediaUri } = await getStreamUri(Capabilities.Media.XAddr, {
                     ...auth,
                     protocol,
-                    profileToken:
-                      profile.VideoEncoderConfiguration?.['@_token'] ||
-                      profile.VideoSourceConfiguration?.['@_token'],
+                    profileToken,
                   })
 
-                  const uri = typeof MediaUri.Uri === 'string' ? MediaUri.Uri : String(MediaUri.Uri)
-                  if (uri && uri !== 'undefined') {
-                    mediaUris.add(uri)
+                  if (MediaUri && MediaUri.Uri) {
+                    const uri = typeof MediaUri.Uri === 'string' ? MediaUri.Uri : String(MediaUri.Uri)
+                    if (uri && uri !== 'undefined' && uri.trim() !== '') {
+                      mediaUris.add(uri)
+                    }
                   }
                 } catch (e: any) {
                   // Silently skip failed stream URI requests
@@ -144,8 +155,12 @@ const udp = sendProbe(async (device) => {
 
     console.log(green(prefix(3) + `Auth: ${user || '<empty>'}:${pass || '<empty>'}`))
 
-    for (const stream of devicesData[urn].xaddrs[xaddr].streams) {
-      console.log(blueBright(prefix(5) + stream))
+    if (devicesData[urn].xaddrs[xaddr].streams.length === 0) {
+      console.log(yellow(prefix(5) + 'No RTSP streams found (device may not expose Media profiles via ONVIF)'))
+    } else {
+      for (const stream of devicesData[urn].xaddrs[xaddr].streams) {
+        console.log(blueBright(prefix(5) + stream))
+      }
     }
   }
 })
