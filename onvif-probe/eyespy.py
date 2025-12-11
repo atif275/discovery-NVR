@@ -1,10 +1,3 @@
-#!/usr/bin/env python3
-"""
-EyeSpy - RTSP Discovery and Credential Testing Tool
-Converted from PowerShell to Python for Linux compatibility
-Original by: Miiden
-"""
-
 import socket
 import hashlib
 import base64
@@ -102,7 +95,7 @@ def print_banner():
                 |_____|             |__|  |_____|   
                                 
 =========================================================
-                By: Miiden
+                By: Atif
 =========================================================
     """
     print(banner)
@@ -121,7 +114,7 @@ def print_help():
                                         |_____|             |__|  |_____|   
                                 
 ========================================================================================================
-                                By: Miiden
+                                By: Atif
 ========================================================================================================
  
 Check GitHub for more detailed descriptions.
