@@ -3,9 +3,10 @@ import cv2
 import csv
 import socket
 import subprocess
+import argparse
 from urllib.parse import quote
 
-# Global configuration
+# Global configuration (can be overridden by command-line arguments)
 USERNAME = 'admin'
 PASSWORD = 'dpro12345'
 SUBSTREAM_FORMATS = [
@@ -100,8 +101,25 @@ def test_rtsp_stream(rtsp_url):
 
 
 def main():
+    global USERNAME, PASSWORD
+    
+    # Parse command-line arguments
+    parser = argparse.ArgumentParser(description='NVR Discovery Tool - Scans network for NVR devices and discovers RTSP channels')
+    parser.add_argument('-u', '--username', type=str, help='Username for RTSP authentication (default: admin)')
+    parser.add_argument('-p', '--password', type=str, help='Password for RTSP authentication')
+    args = parser.parse_args()
+    
+    # Override defaults if provided via command-line
+    if args.username:
+        USERNAME = args.username
+    if args.password:
+        PASSWORD = args.password
+    
     print("=" * 70)
     print("NVR Discovery Tool")
+    print("=" * 70)
+    print(f"Username: {USERNAME}")
+    print(f"Password: {'*' * len(PASSWORD)}")  # Hide password in output
     print("=" * 70)
     
     ip_range = identify_ip_range()
