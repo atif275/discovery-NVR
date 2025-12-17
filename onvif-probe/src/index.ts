@@ -158,8 +158,8 @@ const udp = sendProbe(async (device) => {
     if (devicesData[urn].xaddrs[xaddr].streams.length === 0) {
       console.log(yellow(prefix(5) + 'No RTSP streams found (device may not expose Media profiles via ONVIF)'))
     } else {
-      for (const stream of devicesData[urn].xaddrs[xaddr].streams) {
-        console.log(blueBright(prefix(5) + stream))
+    for (const stream of devicesData[urn].xaddrs[xaddr].streams) {
+      console.log(blueBright(prefix(5) + stream))
       }
     }
   }

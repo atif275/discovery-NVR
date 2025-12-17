@@ -90,10 +90,28 @@ def attempt_channel_discovery(ip, port, encoded_username, encoded_password):
 
 
 def test_rtsp_stream(rtsp_url):
-    cap = cv2.VideoCapture(rtsp_url)
-    if cap.isOpened():
-        cap.release()
-        return True
+    # Suppress OpenCV warnings
+    import os
+    import warnings
+    os.environ['OPENCV_LOG_LEVEL'] = 'SILENT'
+    
+    # Suppress Python warnings
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        try:
+            cap = cv2.VideoCapture(rtsp_url)
+            # Set timeouts for faster testing
+            cap.set(cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, 3000)
+            cap.set(cv2.CAP_PROP_READ_TIMEOUT_MSEC, 3000)
+            
+            if cap.isOpened():
+                # Try to read a frame to verify the stream is actually working
+                ret, frame = cap.read()
+                cap.release()
+                return ret and frame is not None
+            cap.release()
+        except Exception:
+            pass
     return False
 
 
@@ -104,6 +122,7 @@ def main():
     parser = argparse.ArgumentParser(description='NVR Discovery Tool - Scans network for NVR devices and discovers RTSP channels')
     parser.add_argument('-u', '--username', type=str, help='Username for RTSP authentication (default: admin)')
     parser.add_argument('-p', '--password', type=str, help='Password for RTSP authentication')
+    parser.add_argument('--no-url-encode', action='store_true', help='Disable URL encoding of credentials (use if NVR does not support encoded credentials)')
     args = parser.parse_args()
     
     # Override defaults if provided via command-line
@@ -112,14 +131,25 @@ def main():
     if args.password:
         PASSWORD = args.password
     
-    encoded_username = quote(USERNAME, safe='')
-    encoded_password = quote(PASSWORD, safe='')
-    print("=" * 70)
-    print("NVR Discovery Tool")
-    print("=" * 70)
-    print(f"Username: {USERNAME} -> {encoded_username}")
-    print(f"Password: {PASSWORD} -> {encoded_password}")
-    print("=" * 70)
+    # URL encode credentials unless disabled
+    if args.no_url_encode:
+        encoded_username = USERNAME
+        encoded_password = PASSWORD
+        print("=" * 70)
+        print("NVR Discovery Tool")
+        print("=" * 70)
+        print(f"Username: {USERNAME} (not URL-encoded)")
+        print(f"Password: {PASSWORD} (not URL-encoded)")
+        print("=" * 70)
+    else:
+        encoded_username = quote(USERNAME, safe='')
+        encoded_password = quote(PASSWORD, safe='')
+        print("=" * 70)
+        print("NVR Discovery Tool")
+        print("=" * 70)
+        print(f"Username: {USERNAME} -> {encoded_username}")
+        print(f"Password: {PASSWORD} -> {encoded_password}")
+        print("=" * 70)
     
     ip_range = identify_ip_range()
     if not ip_range:
@@ -141,8 +171,8 @@ def main():
                     for substream in SUBSTREAM_FORMATS:
                         max_channels = len(active_channels)
                         final_results.append({
-                            'username': encoded_username,
-                            'password': encoded_password,
+                            'username': USERNAME,
+                            'password': PASSWORD,
                             'ip_address': ip,
                             'port': port,
                             'max_channels': max_channels,
