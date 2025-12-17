@@ -71,12 +71,9 @@ def scan_network_with_ports(ip_range):
     return scan_results
 
 
-def attempt_channel_discovery(ip, port):
+def attempt_channel_discovery(ip, port, encoded_username, encoded_password):
     print(f"\nDiscovering channels on {ip}:{port}...")
     active_channels = []
-    # URL encode username and password to handle special characters
-    encoded_username = quote(USERNAME, safe='')
-    encoded_password = quote(PASSWORD, safe='')
     
     for substream in SUBSTREAM_FORMATS:
         print(f"  Testing substream format: {substream}")
@@ -115,11 +112,13 @@ def main():
     if args.password:
         PASSWORD = args.password
     
+    encoded_username = quote(USERNAME, safe='')
+    encoded_password = quote(PASSWORD, safe='')
     print("=" * 70)
     print("NVR Discovery Tool")
     print("=" * 70)
-    print(f"Username: {USERNAME}")
-    print(f"Password: {PASSWORD}")
+    print(f"Username: {USERNAME} -> {encoded_username}")
+    print(f"Password: {PASSWORD} -> {encoded_password}")
     print("=" * 70)
     
     ip_range = identify_ip_range()
@@ -137,13 +136,13 @@ def main():
         
         for ip, ports in scan_results.items():
             for port in ports:
-                active_channels = attempt_channel_discovery(ip, port)
+                active_channels = attempt_channel_discovery(ip, port, encoded_username, encoded_password)
                 if active_channels:
                     for substream in SUBSTREAM_FORMATS:
                         max_channels = len(active_channels)
                         final_results.append({
-                            'username': USERNAME,
-                            'password': PASSWORD,
+                            'username': encoded_username,
+                            'password': encoded_password,
                             'ip_address': ip,
                             'port': port,
                             'max_channels': max_channels,
