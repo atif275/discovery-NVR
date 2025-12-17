@@ -3,6 +3,7 @@ import cv2
 import csv
 import socket
 import subprocess
+from urllib.parse import quote
 
 # Global configuration
 USERNAME = 'admin'
@@ -72,10 +73,14 @@ def scan_network_with_ports(ip_range):
 def attempt_channel_discovery(ip, port):
     print(f"\nDiscovering channels on {ip}:{port}...")
     active_channels = []
+    # URL encode username and password to handle special characters
+    encoded_username = quote(USERNAME, safe='')
+    encoded_password = quote(PASSWORD, safe='')
+    
     for substream in SUBSTREAM_FORMATS:
         print(f"  Testing substream format: {substream}")
         for i in range(1, 33):
-            rtsp_url = f'rtsp://{USERNAME}:{PASSWORD}@{ip}:{port}{substream.format(i)}'
+            rtsp_url = f'rtsp://{encoded_username}:{encoded_password}@{ip}:{port}{substream.format(i)}'
             if test_rtsp_stream(rtsp_url):
                 print(f"    ✓ Channel {i} is active")
                 active_channels.append(i)
