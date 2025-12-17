@@ -119,7 +119,7 @@ def main():
     print("NVR Discovery Tool")
     print("=" * 70)
     print(f"Username: {USERNAME}")
-    print(f"Password: {'*' * len(PASSWORD)}")  # Hide password in output
+    print(f"Password: {PASSWORD}")
     print("=" * 70)
     
     ip_range = identify_ip_range()
