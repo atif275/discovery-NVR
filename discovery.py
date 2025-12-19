@@ -11,6 +11,7 @@ USERNAME = 'admin'
 PASSWORD = 'dpro12345'
 SUBSTREAM_FORMATS = [
     '/Streaming/Channels/{}01',
+    '/unicast/c{}/s0/live',
     '/channel={}',
     '/mainStream{}'
 ]
