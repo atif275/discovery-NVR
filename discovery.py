@@ -124,7 +124,7 @@ def test_rtsp_stream(rtsp_url):
 
 
 def capture_channel_feed(rtsp_url, username, password, ip, port, substream_format, channel_num, image_dir):
-    """Capture feed from RTSP stream - read 20 frames, discard them, keep 21st frame."""
+    """Capture feed from RTSP stream - read 30 frames, discard them, keep 31st frame."""
     import os
     import warnings
     os.environ['OPENCV_LOG_LEVEL'] = 'SILENT'
@@ -148,14 +148,14 @@ def capture_channel_feed(rtsp_url, username, password, ip, port, substream_forma
             if not cap.isOpened():
                 return False
             
-            # Discard first 20 frames to let stream stabilize
-            for i in range(20):
+            # Discard first 30 frames to let stream stabilize
+            for i in range(30):
                 ret, _ = cap.read()
                 if not ret:
                     cap.release()
                     return False
             
-            # Read and save the 21st frame
+            # Read and save the 31st frame
             ret, frame = cap.read()
             if ret and frame is not None:
                 cv2.imwrite(str(output_path), frame)
