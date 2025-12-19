@@ -74,20 +74,26 @@ def scan_network_with_ports(ip_range):
 
 def attempt_channel_discovery(ip, port, encoded_username, encoded_password):
     print(f"\nDiscovering channels on {ip}:{port}...")
-    active_channels = []
     
     for substream in SUBSTREAM_FORMATS:
         print(f"  Testing substream format: {substream}")
+        active_channels = []
+        
         for i in range(1, 33):
             rtsp_url = f'rtsp://{encoded_username}:{encoded_password}@{ip}:{port}{substream.format(i)}'
             if test_rtsp_stream(rtsp_url):
                 print(f"    ✓ Channel {i} is active")
                 active_channels.append(i)
-    if active_channels:
-        print(f"  ✓ Found {len(active_channels)} active channel(s): {active_channels}")
-    else:
-        print(f"  ✗ No active channels found")
-    return active_channels
+        
+        # If we found active channels with this format, stop testing other formats
+        if active_channels:
+            print(f"  ✓ Found {len(active_channels)} active channel(s): {active_channels}")
+            print(f"  ✓ Using substream format: {substream}")
+            return active_channels, substream
+    
+    # No active channels found with any format
+    print(f"  ✗ No active channels found")
+    return [], None
 
 
 def test_rtsp_stream(rtsp_url):
@@ -167,19 +173,17 @@ def main():
         
         for ip, ports in scan_results.items():
             for port in ports:
-                active_channels = attempt_channel_discovery(ip, port, encoded_username, encoded_password)
-                if active_channels:
-                    for substream in SUBSTREAM_FORMATS:
-                        max_channels = len(active_channels)
-                        final_results.append({
-                            'username': USERNAME,
-                            'password': PASSWORD,
-                            'ip_address': ip,
-                            'port': port,
-                            'max_channels': max_channels,
-                            'substream_format': substream,
-                            'channels': active_channels
-                        })
+                active_channels, successful_format = attempt_channel_discovery(ip, port, encoded_username, encoded_password)
+                if active_channels and successful_format:
+                    final_results.append({
+                        'username': USERNAME,
+                        'password': PASSWORD,
+                        'ip_address': ip,
+                        'port': port,
+                        'max_channels': len(active_channels),
+                        'substream_format': successful_format,
+                        'channels': active_channels
+                    })
 
     print("\n" + "=" * 70)
     print("Saving results...")
