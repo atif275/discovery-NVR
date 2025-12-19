@@ -17,7 +17,8 @@ SUBSTREAM_FORMATS = [
     '/mainStream{}'
 ]
 NVR_PORTS = [554, 8554, 5540]
-
+MAX_CHANNELS = 62
+DISCARD_FRAMES = 60
 
 def identify_ip_range():
     print("Identifying local IP range...")
@@ -80,7 +81,7 @@ def attempt_channel_discovery(ip, port, encoded_username, encoded_password):
         print(f"  Testing substream format: {substream}")
         active_channels = []
         
-        for i in range(1, 33):
+        for i in range(1, MAX_CHANNELS + 1):
             rtsp_url = f'rtsp://{encoded_username}:{encoded_password}@{ip}:{port}{substream.format(i)}'
             if test_rtsp_stream(rtsp_url):
                 print(f"    ✓ Channel {i} is active")
@@ -124,7 +125,7 @@ def test_rtsp_stream(rtsp_url):
 
 
 def capture_channel_feed(rtsp_url, username, password, ip, port, substream_format, channel_num, image_dir):
-    """Capture feed from RTSP stream - read 30 frames, discard them, keep 31st frame."""
+
     import os
     import warnings
     os.environ['OPENCV_LOG_LEVEL'] = 'SILENT'
@@ -148,8 +149,8 @@ def capture_channel_feed(rtsp_url, username, password, ip, port, substream_forma
             if not cap.isOpened():
                 return False
             
-            # Discard first 30 frames to let stream stabilize
-            for i in range(30):
+            # Discard first 60 frames to let stream stabilize
+            for i in range(DISCARD_FRAMES):
                 ret, _ = cap.read()
                 if not ret:
                     cap.release()
@@ -230,10 +231,10 @@ def main():
         print(f"Password: {PASSWORD}")
         print(f"Substream Format: {substream_format}")
         print("=" * 70)
-        print(f"\nCapturing feeds for channels 1-32...")
+        print(f"\nCapturing feeds for channels 1-{MAX_CHANNELS}...")
         
         captured_count = 0
-        for channel_num in range(1, 33):
+        for channel_num in range(1, MAX_CHANNELS + 1):
             rtsp_url = f'rtsp://{encoded_username}:{encoded_password}@{ip}:{port}{substream_format.format(channel_num)}'
             print(f"  Channel {channel_num}...", end=' ')
             if capture_channel_feed(rtsp_url, USERNAME, PASSWORD, ip, port, substream_format, channel_num, IMAGE_DIR):
@@ -243,7 +244,7 @@ def main():
                 print("✗")
         
         print("\n" + "=" * 70)
-        print(f"Feed capture complete. Captured {captured_count}/32 channel(s)")
+        print(f"Feed capture complete. Captured {captured_count}/{MAX_CHANNELS} channel(s)")
         print("=" * 70)
         return
     
