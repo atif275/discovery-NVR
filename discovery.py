@@ -177,12 +177,75 @@ def main():
     parser.add_argument('-p', '--password', type=str, help='Password for RTSP authentication')
     parser.add_argument('--no-url-encode', action='store_true', help='Disable URL encoding of credentials (use if NVR does not support encoded credentials)')
     parser.add_argument('--feed', action='store_true', help='Capture and save feed images from active channels')
+    parser.add_argument('--feedonly', action='store_true', help='Feed-only mode: skip discovery and capture feeds for specified IP/port/substream')
+    parser.add_argument('-ip', '--ip', type=str, help='IP address (required for --feedonly)')
+    parser.add_argument('-port', '--port', type=str, help='Port number (required for --feedonly)')
+    parser.add_argument('-s', '--substream', type=str, help='Substream format (required for --feedonly)')
     args = parser.parse_args()
     
-    # Initialize image directory if --feed is enabled
-    if args.feed:
+    # Initialize image directory if --feed or --feedonly is enabled
+    if args.feed or args.feedonly:
         IMAGE_DIR = Path("image")
         IMAGE_DIR.mkdir(exist_ok=True)
+    
+    # Handle --feedonly mode
+    if args.feedonly:
+        # Validate required arguments
+        if not args.username:
+            print("✗ Error: --feedonly requires -u/--username argument")
+            return
+        if not args.password:
+            print("✗ Error: --feedonly requires -p/--password argument")
+            return
+        if not args.ip:
+            print("✗ Error: --feedonly requires -ip/--ip argument")
+            return
+        if not args.port:
+            print("✗ Error: --feedonly requires -port/--port argument")
+            return
+        if not args.substream:
+            print("✗ Error: --feedonly requires -s/--substream argument")
+            return
+        
+        USERNAME = args.username
+        PASSWORD = args.password
+        ip = args.ip
+        port = int(args.port)
+        substream_format = args.substream
+        
+        # URL encode credentials unless disabled
+        if args.no_url_encode:
+            encoded_username = USERNAME
+            encoded_password = PASSWORD
+        else:
+            encoded_username = quote(USERNAME, safe='')
+            encoded_password = quote(PASSWORD, safe='')
+        
+        print("=" * 70)
+        print("Feed-Only Mode")
+        print("=" * 70)
+        print(f"IP: {ip}")
+        print(f"Port: {port}")
+        print(f"Username: {USERNAME}")
+        print(f"Password: {PASSWORD}")
+        print(f"Substream Format: {substream_format}")
+        print("=" * 70)
+        print(f"\nCapturing feeds for channels 1-32...")
+        
+        captured_count = 0
+        for channel_num in range(1, 33):
+            rtsp_url = f'rtsp://{encoded_username}:{encoded_password}@{ip}:{port}{substream_format.format(channel_num)}'
+            print(f"  Channel {channel_num}...", end=' ')
+            if capture_channel_feed(rtsp_url, USERNAME, PASSWORD, ip, port, substream_format, channel_num, IMAGE_DIR):
+                print("✓")
+                captured_count += 1
+            else:
+                print("✗")
+        
+        print("\n" + "=" * 70)
+        print(f"Feed capture complete. Captured {captured_count}/32 channel(s)")
+        print("=" * 70)
+        return
     
     # Override defaults if provided via command-line
     if args.username:
