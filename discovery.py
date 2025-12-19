@@ -5,6 +5,7 @@ import socket
 import subprocess
 import argparse
 from urllib.parse import quote
+from pathlib import Path
 
 # Global configuration (can be overridden by command-line arguments)
 USERNAME = 'admin'
@@ -122,6 +123,51 @@ def test_rtsp_stream(rtsp_url):
     return False
 
 
+def capture_channel_feed(rtsp_url, username, password, ip, port, substream_format, channel_num, image_dir):
+    """Capture feed from RTSP stream - read 20 frames, discard them, keep 21st frame."""
+    import os
+    import warnings
+    os.environ['OPENCV_LOG_LEVEL'] = 'SILENT'
+    
+    # Create subdirectory: image/{ip}-{port}/
+    subdir = image_dir / f"{ip}-{port}"
+    subdir.mkdir(parents=True, exist_ok=True)
+    
+    # Build filename: username_password_ip_port_substream_format_with_channel.jpg
+    # Convert substream format with channel to filename-safe format
+    path_part = substream_format.format(channel_num).lstrip('/').replace('/', '_')
+    filename = f"{username}_{password}_{ip}_{port}_{path_part}.jpg"
+    output_path = subdir / filename
+    
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        try:
+            cap = cv2.VideoCapture(rtsp_url)
+            cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+            
+            if not cap.isOpened():
+                return False
+            
+            # Discard first 20 frames to let stream stabilize
+            for i in range(20):
+                ret, _ = cap.read()
+                if not ret:
+                    cap.release()
+                    return False
+            
+            # Read and save the 21st frame
+            ret, frame = cap.read()
+            if ret and frame is not None:
+                cv2.imwrite(str(output_path), frame)
+                cap.release()
+                return True
+            
+            cap.release()
+        except Exception:
+            pass
+    return False
+
+
 def main():
     global USERNAME, PASSWORD
     
@@ -130,7 +176,13 @@ def main():
     parser.add_argument('-u', '--username', type=str, help='Username for RTSP authentication (default: admin)')
     parser.add_argument('-p', '--password', type=str, help='Password for RTSP authentication')
     parser.add_argument('--no-url-encode', action='store_true', help='Disable URL encoding of credentials (use if NVR does not support encoded credentials)')
+    parser.add_argument('--feed', action='store_true', help='Capture and save feed images from active channels')
     args = parser.parse_args()
+    
+    # Initialize image directory if --feed is enabled
+    if args.feed:
+        IMAGE_DIR = Path("image")
+        IMAGE_DIR.mkdir(exist_ok=True)
     
     # Override defaults if provided via command-line
     if args.username:
@@ -184,6 +236,17 @@ def main():
                         'substream_format': successful_format,
                         'channels': active_channels
                     })
+                    
+                    # Capture feeds if --feed flag is enabled
+                    if args.feed:
+                        print(f"\n  Capturing feeds for {len(active_channels)} channel(s)...")
+                        for channel_num in active_channels:
+                            rtsp_url = f'rtsp://{encoded_username}:{encoded_password}@{ip}:{port}{successful_format.format(channel_num)}'
+                            print(f"    Channel {channel_num}...", end=' ')
+                            if capture_channel_feed(rtsp_url, USERNAME, PASSWORD, ip, port, successful_format, channel_num, IMAGE_DIR):
+                                print("✓")
+                            else:
+                                print("✗")
 
     print("\n" + "=" * 70)
     print("Saving results...")
