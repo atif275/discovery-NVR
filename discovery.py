@@ -227,6 +227,12 @@ def main():
             for port in ports:
                 active_channels, successful_format = attempt_channel_discovery(ip, port, encoded_username, encoded_password)
                 if active_channels and successful_format:
+                    # Build list of RTSP URLs for all active channels
+                    rtsp_urls = []
+                    for channel_num in active_channels:
+                        rtsp_url = f'rtsp://{encoded_username}:{encoded_password}@{ip}:{port}{successful_format.format(channel_num)}'
+                        rtsp_urls.append(rtsp_url)
+                    
                     final_results.append({
                         'username': USERNAME,
                         'password': PASSWORD,
@@ -234,7 +240,8 @@ def main():
                         'port': port,
                         'max_channels': len(active_channels),
                         'substream_format': successful_format,
-                        'channels': active_channels
+                        'channels': active_channels,
+                        'rtsp_urls': rtsp_urls
                     })
                     
                     # Capture feeds if --feed flag is enabled
@@ -255,7 +262,7 @@ def main():
     with open('nvr_discovery_results.csv', mode='w') as file:
         writer = csv.DictWriter(file, fieldnames=[
             'username', 'password', 'ip_address', 'port', 'max_channels', 
-            'substream_format', 'channels'
+            'substream_format', 'channels', 'rtsp_urls'
         ])
         writer.writeheader()
         for result in final_results:
