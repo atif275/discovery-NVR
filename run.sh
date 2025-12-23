@@ -1,15 +1,22 @@
 #!/bin/bash
 
-# Build the Docker image
-echo "Building Docker image..."
-docker build -t discovery-nvr .
+ARCH=$(uname -m)
 
-# Run the container with host network mode (required for network scanning)
+if [ "$ARCH" = "aarch64" ]; then
+    DOCKERFILE="Dockerfile"
+    COMPOSE_FILE="docker-compose.jetson.yml"
+    echo "Detected Jetson (aarch64). Using: $COMPOSE_FILE"
+else
+    DOCKERFILE="Dockerfile"
+    COMPOSE_FILE="docker-compose.yml"
+    echo "Detected x86_64. Using: $COMPOSE_FILE"
+fi
+
+echo "Building Docker image..."
+docker build -f $DOCKERFILE -t discovery-nvr .
+
+export HOST_USER=$(logname 2>/dev/null || whoami)
+
 echo "Running discovery container..."
-docker run -it --rm --network host \
-  -v "$(pwd):/app" \
-  -v /var/run/tailscale:/var/run/tailscale \
-  -v /usr/bin/tailscale:/usr/bin/tailscale \
-  -e HOST_USER="$(logname 2>/dev/null || whoami)" \
-  discovery-nvr
+docker compose -f $COMPOSE_FILE up
 
