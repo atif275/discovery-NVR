@@ -1,7 +1,6 @@
 import subprocess
 import os
-
-BASE_BACKEND_URL = "backend.jinnlabs.ai/api/"
+from utils.utils import get_edge_device, post_edge_device
 
 is_edge = subprocess.run("uname -m | grep -q aarch64", shell=True).returncode == 0
 
@@ -36,3 +35,35 @@ print(f'"tailscale_ip": {tailscale_ip}')
 print(f'"tailscale_machine_name": {tailscale_machine_name}')
 print(f'"tailscale_user": {tailscale_user}')
 
+edge_device_data = None
+discovered_nvrs = []
+
+# Scenario 1 & 2 - Step 4: Check DB for existing device
+status_code, edge_device_data, discovered_nvrs = get_edge_device(edge_device_id)
+
+if status_code in [200, 201]:
+    # Scenario 2 - Step 5: Existing device found
+    print(f"Device found: {edge_device_data}")
+    print(f"Discovered NVRs: {discovered_nvrs}")
+    #check the device status if it is other than "ONLINE" then update the device status to "ONLINE"
+    
+elif status_code == 404:
+    # Scenario 1 - Step 5: Fresh device
+    print("Device not found - Fresh device")
+    
+    # Scenario 1 - Step 6: POST device data to backend
+    status_code, edge_device_data = post_edge_device(
+        edge_device_id, 
+        tailscale_ip, 
+        tailscale_machine_name, 
+        tailscale_user, 
+        "ONLINE", 
+        "STARTUP"
+    )
+    
+    if status_code == 201:
+        print(f"Device registered successfully: {edge_device_data}")
+    else:
+        print(f"Registration failed: {status_code}")
+else:
+    print(f"Error: {status_code}")

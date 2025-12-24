@@ -15,7 +15,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 # Copy the discovery script
-COPY discovery.py .
+COPY . .
 
 # Run the discovery script
 CMD ["python", "discovery.py"]
