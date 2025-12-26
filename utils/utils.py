@@ -299,7 +299,7 @@ def discover_nvrs(edge_device_id, nvr_usernames, nvr_passwords, substream_format
                         encoded_username = quote(username, safe='')
                         encoded_password = quote(password, safe='')
                         
-                        log_message(LOG_FILE_PATH, f"[Utils]: Trying {ip}:{port} with {username}:***")
+                        log_message(LOG_FILE_PATH, f"[Utils]: Trying {ip}:{port} with {username}:{password} -> {encoded_username}:{encoded_password}")
                         
                         active_channels, successful_format = attempt_channel_discovery(
                             ip, port, encoded_username, encoded_password, substream_format_list
@@ -312,13 +312,13 @@ def discover_nvrs(edge_device_id, nvr_usernames, nvr_passwords, substream_format
                             
                             rtsp_urls = []
                             for channel_num in active_channels:
-                                rtsp_url = f'rtsp://{encoded_username}:{encoded_password}@{ip}:{port}{successful_format.format(channel_num)}'
+                                rtsp_url = f'rtsp://{encoded_username}:{encoded_password}@{ip}:{port}{successful_format.replace("{i}", str(channel_num))}'
                                 rtsp_urls.append(rtsp_url)
                             
                             if ENABLE_FEED_CAPTURE:
                                 log_message(LOG_FILE_PATH, f"[Utils]: Capturing feeds for {len(active_channels)} channel(s)...")
                                 for channel_num in active_channels:
-                                    rtsp_url = f'rtsp://{encoded_username}:{encoded_password}@{ip}:{port}{successful_format.format(channel_num)}'
+                                    rtsp_url = f'rtsp://{encoded_username}:{encoded_password}@{ip}:{port}{successful_format.replace("{i}", str(channel_num))}'
                                     if capture_channel_feed(rtsp_url, username, password, ip, port, successful_format, channel_num, image_dir):
                                         log_message(LOG_FILE_PATH, f"[Utils]: Captured feed for channel {channel_num}")
                             
@@ -555,7 +555,7 @@ def attempt_channel_discovery(ip, port, encoded_username, encoded_password, subs
         active_channels = []
         
         for i in range(1, MAX_CHANNELS + 1):
-            rtsp_url = f'rtsp://{encoded_username}:{encoded_password}@{ip}:{port}{substream.format(i)}'
+            rtsp_url = f'rtsp://{encoded_username}:{encoded_password}@{ip}:{port}{substream.replace("{i}", str(i))}'
             if test_rtsp_stream(rtsp_url):
                 log_message(LOG_FILE_PATH, f"[Utils]: Channel {i} is active")
                 active_channels.append(i)
@@ -604,7 +604,7 @@ def capture_channel_feed(rtsp_url, username, password, ip, port, substream_forma
     
     # Build filename: username_password_ip_port_substream_format_with_channel.jpg
     # Convert substream format with channel to filename-safe format
-    path_part = substream_format.format(channel_num).lstrip('/').replace('/', '_')
+    path_part = substream_format.replace("{i}", str(channel_num)).lstrip('/').replace('/', '_')
     filename = f"{username}_{password}_{ip}_{port}_{path_part}.jpg"
     output_path = subdir / filename
     
