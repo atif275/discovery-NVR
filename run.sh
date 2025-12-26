@@ -1,5 +1,13 @@
 #!/bin/bash
 
+if [ "$1" == "--clean" ] && [ "$2" == "1" ]; then
+    echo "Cleaning logs directory..."
+    sudo rm -rf logs/*
+    echo "Logs directory cleaned."
+fi
+
+mkdir -p logs
+
 ARCH=$(uname -m)
 
 if [ "$ARCH" = "aarch64" ]; then
@@ -18,5 +26,5 @@ docker build -f $DOCKERFILE -t discovery-nvr .
 export HOST_USER=$(logname 2>/dev/null || whoami)
 
 echo "Running discovery container..."
-docker compose -f $COMPOSE_FILE up
+docker compose -f $COMPOSE_FILE up -d
 
