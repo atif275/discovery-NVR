@@ -5,3 +5,6 @@ results.txt
 image/
 __pycache__/
 */__pycache__/
+logs/
+image/
+images/
