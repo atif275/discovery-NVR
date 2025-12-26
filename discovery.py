@@ -46,7 +46,18 @@ if is_edge:
         exit(1)
 
     try:
-        tailscale_ip = subprocess.check_output(['sudo', 'tailscale', 'ip', '-4'], text=True).strip()
+        try:
+            tailscale_ip = subprocess.check_output(
+                ['sudo', 'tailscale', 'ip', '-4'], 
+                text=True, 
+                stderr=subprocess.DEVNULL
+            ).strip()
+        except (FileNotFoundError, subprocess.CalledProcessError):
+            tailscale_ip = subprocess.check_output(
+                ['sudo', 'snap', 'run', 'tailscale', 'ip', '-4'], 
+                text=True, 
+                stderr=subprocess.DEVNULL
+            ).strip()
     except FileNotFoundError:
         log_message(LOG_FILE_PATH, "FATAL: Tailscale command not found. Is Tailscale installed?")
         log_message(LOG_FILE_PATH, "Device cannot register without Tailscale. Exiting.")
@@ -57,11 +68,18 @@ if is_edge:
         exit(1)
 
     try:
-        tailscale_machine_name = subprocess.check_output(
-            "sudo tailscale status --peers=false | head -1 | awk '{print $2}'",
-            shell=True,
-            text=True
-        ).strip()
+        try:
+            tailscale_machine_name = subprocess.check_output(
+                "sudo tailscale status --peers=false 2>/dev/null | head -1 | awk '{print $2}'",
+                shell=True,
+                text=True
+            ).strip()
+        except subprocess.CalledProcessError:
+            tailscale_machine_name = subprocess.check_output(
+                "sudo snap run tailscale status --peers=false 2>/dev/null | head -1 | awk '{print $2}'",
+                shell=True,
+                text=True
+            ).strip()
     except Exception as e:
         log_message(LOG_FILE_PATH, f"FATAL: Failed to get Tailscale machine name: {e}")
         log_message(LOG_FILE_PATH, "Device cannot register without Tailscale. Exiting.")
