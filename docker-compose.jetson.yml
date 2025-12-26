@@ -7,6 +7,7 @@ services:
     pid: host
     volumes:
       - .:/app
+      - ./logs:/app/logs
       - /var/run/tailscale:/var/run/tailscale
       - /usr/bin/tailscale:/usr/bin/tailscale
     environment:
