@@ -46,7 +46,7 @@ if is_edge:
         exit(1)
 
     try:
-        tailscale_ip = subprocess.check_output(['tailscale', 'ip', '-4'], text=True).strip()
+        tailscale_ip = subprocess.check_output(['sudo', 'tailscale', 'ip', '-4'], text=True).strip()
     except FileNotFoundError:
         log_message(LOG_FILE_PATH, "FATAL: Tailscale command not found. Is Tailscale installed?")
         log_message(LOG_FILE_PATH, "Device cannot register without Tailscale. Exiting.")
@@ -58,7 +58,7 @@ if is_edge:
 
     try:
         tailscale_machine_name = subprocess.check_output(
-            "tailscale status --peers=false | head -1 | awk '{print $2}'",
+            "sudo tailscale status --peers=false | head -1 | awk '{print $2}'",
             shell=True,
             text=True
         ).strip()
