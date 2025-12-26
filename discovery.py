@@ -29,7 +29,7 @@ from utils.common import (
     NVR_STATUS_ONLINE,
     NVR_STATUS_OFFLINE
 )
-from utils.logger import log_message
+from utils.logger import log_message, rotate_log_files
 
 is_edge = subprocess.run("uname -m | grep -q aarch64", shell=True).returncode == 0
 
@@ -108,6 +108,7 @@ if status_code in [200, 201]:
         
         while True:
             time.sleep(POLL_INTERVAL_SECONDS)
+            rotate_log_files(LOG_FILE_PATH)
             status_code, edge_device_data, discovered_nvrs = get_edge_device(edge_device_id)
             
             if edge_device_data["nvr_usernames"] is not None and edge_device_data["nvr_passwords"] is not None:
@@ -224,6 +225,7 @@ elif status_code == 404:
         
         while True:
             time.sleep(POLL_INTERVAL_SECONDS)
+            rotate_log_files(LOG_FILE_PATH)
             status_code, edge_device_data, discovered_nvrs = get_edge_device(edge_device_id)
             
             if edge_device_data["nvr_usernames"] is not None and edge_device_data["nvr_passwords"] is not None:

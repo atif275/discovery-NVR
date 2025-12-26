@@ -24,7 +24,7 @@ from utils.common import (
     NVR_STATUS_NO_FEED,
     HEARTBEAT_INTERVAL_SECONDS
 )
-from utils.logger import log_message
+from utils.logger import log_message, rotate_log_files
 
 def get_edge_device(edge_device_id):
     edge_device_data = None
@@ -436,6 +436,9 @@ def heartbeat_monitor(edge_device_id, edge_device_data, nvr_usernames, nvr_passw
             time.sleep(HEARTBEAT_INTERVAL_SECONDS)
             
             log_message(LOG_FILE_PATH, "[Utils]: Sending heartbeat...")
+            
+            # Rotate log files if needed
+            rotate_log_files(LOG_FILE_PATH)
             
             status_code, edge_device_data, discovered_nvrs = get_edge_device(edge_device_id)
             
