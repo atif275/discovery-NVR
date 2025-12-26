@@ -19,4 +19,5 @@ COPY . .
 
 # Run the discovery script
 CMD ["python", "discovery.py"]
+# CMD ["bash"]
 
