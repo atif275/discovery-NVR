@@ -48,13 +48,13 @@ if is_edge:
     try:
         try:
             tailscale_ip = subprocess.check_output(
-                ['sudo', 'tailscale', 'ip', '-4'], 
+                ['tailscale', 'ip', '-4'], 
                 text=True, 
                 stderr=subprocess.DEVNULL
             ).strip()
         except (FileNotFoundError, subprocess.CalledProcessError):
             tailscale_ip = subprocess.check_output(
-                ['sudo', 'snap', 'run', 'tailscale', 'ip', '-4'], 
+                ['snap', 'run', 'tailscale', 'ip', '-4'], 
                 text=True, 
                 stderr=subprocess.DEVNULL
             ).strip()
@@ -70,13 +70,13 @@ if is_edge:
     try:
         try:
             tailscale_machine_name = subprocess.check_output(
-                "sudo tailscale status --peers=false 2>/dev/null | head -1 | awk '{print $2}'",
+                "tailscale status --peers=false 2>/dev/null | head -1 | awk '{print $2}'",
                 shell=True,
                 text=True
             ).strip()
         except subprocess.CalledProcessError:
             tailscale_machine_name = subprocess.check_output(
-                "sudo snap run tailscale status --peers=false 2>/dev/null | head -1 | awk '{print $2}'",
+                "snap run tailscale status --peers=false 2>/dev/null | head -1 | awk '{print $2}'",
                 shell=True,
                 text=True
             ).strip()
