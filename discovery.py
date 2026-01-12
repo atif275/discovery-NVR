@@ -45,45 +45,51 @@ if is_edge:
         log_message(LOG_FILE_PATH, "Cannot proceed without device identifier. Exiting.")
         exit(1)
 
-    try:
+    # Try to get Tailscale IP from environment variable first (for Docker containers)
+    tailscale_ip = os.environ.get('TAILSCALE_IP')
+    if not tailscale_ip:
         try:
-            tailscale_ip = subprocess.check_output(
-                ['tailscale', 'ip', '-4'], 
-                text=True, 
-                stderr=subprocess.DEVNULL
-            ).strip()
-        except (FileNotFoundError, subprocess.CalledProcessError):
-            tailscale_ip = subprocess.check_output(
-                ['snap', 'run', 'tailscale', 'ip', '-4'], 
-                text=True, 
-                stderr=subprocess.DEVNULL
-            ).strip()
-    except FileNotFoundError:
-        log_message(LOG_FILE_PATH, "FATAL: Tailscale command not found. Is Tailscale installed?")
-        log_message(LOG_FILE_PATH, "Device cannot register without Tailscale. Exiting.")
-        exit(1)
-    except Exception as e:
-        log_message(LOG_FILE_PATH, f"FATAL: Failed to get Tailscale IP: {e}")
-        log_message(LOG_FILE_PATH, "Is Tailscale connected? Device cannot register without Tailscale. Exiting.")
-        exit(1)
+            try:
+                tailscale_ip = subprocess.check_output(
+                    ['tailscale', 'ip', '-4'], 
+                    text=True, 
+                    stderr=subprocess.DEVNULL
+                ).strip()
+            except (FileNotFoundError, subprocess.CalledProcessError):
+                tailscale_ip = subprocess.check_output(
+                    ['snap', 'run', 'tailscale', 'ip', '-4'], 
+                    text=True, 
+                    stderr=subprocess.DEVNULL
+                ).strip()
+        except FileNotFoundError:
+            log_message(LOG_FILE_PATH, "FATAL: Tailscale command not found. Is Tailscale installed?")
+            log_message(LOG_FILE_PATH, "Device cannot register without Tailscale. Exiting.")
+            exit(1)
+        except Exception as e:
+            log_message(LOG_FILE_PATH, f"FATAL: Failed to get Tailscale IP: {e}")
+            log_message(LOG_FILE_PATH, "Is Tailscale connected? Device cannot register without Tailscale. Exiting.")
+            exit(1)
 
-    try:
+    # Try to get Tailscale machine name from environment variable first (for Docker containers)
+    tailscale_machine_name = os.environ.get('TAILSCALE_MACHINE_NAME')
+    if not tailscale_machine_name:
         try:
-            tailscale_machine_name = subprocess.check_output(
-                "tailscale status --peers=false 2>/dev/null | head -1 | awk '{print $2}'",
-                shell=True,
-                text=True
-            ).strip()
-        except subprocess.CalledProcessError:
-            tailscale_machine_name = subprocess.check_output(
-                "snap run tailscale status --peers=false 2>/dev/null | head -1 | awk '{print $2}'",
-                shell=True,
-                text=True
-            ).strip()
-    except Exception as e:
-        log_message(LOG_FILE_PATH, f"FATAL: Failed to get Tailscale machine name: {e}")
-        log_message(LOG_FILE_PATH, "Device cannot register without Tailscale. Exiting.")
-        exit(1)
+            try:
+                tailscale_machine_name = subprocess.check_output(
+                    "tailscale status --peers=false 2>/dev/null | head -1 | awk '{print $2}'",
+                    shell=True,
+                    text=True
+                ).strip()
+            except subprocess.CalledProcessError:
+                tailscale_machine_name = subprocess.check_output(
+                    "snap run tailscale status --peers=false 2>/dev/null | head -1 | awk '{print $2}'",
+                    shell=True,
+                    text=True
+                ).strip()
+        except Exception as e:
+            log_message(LOG_FILE_PATH, f"FATAL: Failed to get Tailscale machine name: {e}")
+            log_message(LOG_FILE_PATH, "Device cannot register without Tailscale. Exiting.")
+            exit(1)
 else:
     edge_device_id = "theft-dev"
     tailscale_ip = "136.117.40.245"

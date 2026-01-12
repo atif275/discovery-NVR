@@ -12,4 +12,6 @@ services:
       - /usr/bin/tailscale:/usr/bin/tailscale
     environment:
       - HOST_USER=${HOST_USER}
+      - TAILSCALE_IP=${TAILSCALE_IP}
+      - TAILSCALE_MACHINE_NAME=${TAILSCALE_MACHINE_NAME}
 
