@@ -6,6 +6,8 @@ import cv2
 import time
 import os
 import getpass
+import re
+import threading
 from urllib.parse import quote
 from scapy.all import ARP, Ether, srp
 from windows_utils.windows_common import (
@@ -281,6 +283,51 @@ class WindowsNVRDiscovery:
         except Exception:
             return None
     
+    def _get_arp_cache_ips(self, ip_range):
+        """
+        Get IP addresses from Windows ARP cache that match the IP range
+        This is faster and more reliable than broadcast ARP scan
+        
+        Args:
+            ip_range: IP range to match (e.g., "192.168.1.0/24")
+        
+        Returns:
+            List of IP addresses from ARP cache
+        """
+        try:
+            # Parse IP range
+            ip_parts = ip_range.split('/')
+            if len(ip_parts) != 2:
+                return []
+            
+            base_ip = ip_parts[0]
+            base_parts = base_ip.split('.')
+            if len(base_parts) != 4:
+                return []
+            
+            base_network = f"{base_parts[0]}.{base_parts[1]}.{base_parts[2]}"
+            
+            # Get ARP cache
+            result = subprocess.run(['arp', '-a'], capture_output=True, text=True, timeout=5)
+            if result.returncode != 0:
+                return []
+            
+            # Parse ARP cache output
+            ips = []
+            for line in result.stdout.split('\n'):
+                # Match IP addresses in ARP cache (format: "  192.168.12.144        3c-1b-f8-0b-b9-51     dynamic")
+                match = re.search(r'(\d+\.\d+\.\d+\.\d+)', line)
+                if match:
+                    ip = match.group(1)
+                    # Check if IP is in the target network
+                    if ip.startswith(base_network + '.'):
+                        ips.append(ip)
+            
+            return list(set(ips))  # Remove duplicates
+            
+        except Exception:
+            return []
+    
     def _scan_network_with_ports(self, ip_range, log_callback=None):
         """
         Scan network for devices with open NVR ports
@@ -296,55 +343,75 @@ class WindowsNVRDiscovery:
             if log_callback:
                 log_callback(message)
         
-        # Try ARP scan first (requires Npcap)
-        try:
-            log("Performing ARP scan to find active devices...")
-            
-            # Create ARP request
-            arp_request = ARP(pdst=ip_range)
-            broadcast = Ether(dst='ff:ff:ff:ff:ff:ff')
-            arp_request_broadcast = broadcast / arp_request
-            
-            # Send and receive packets
-            # Increased timeout to 5 seconds - some devices respond slowly
-            # Also use inter parameter to space out requests
-            answered_list = srp(arp_request_broadcast, timeout=5, inter=0.1, verbose=False)[0]
-            
-            log(f"Found {len(answered_list)} active device(s)")
-            
-            # If ARP scan found 0 devices, fall back to direct IP scanning
-            # (some devices don't respond to ARP or are on different network segments)
-            if len(answered_list) == 0:
-                log("ARP scan found no devices. Using direct IP range scan as fallback...")
-                return self._scan_network_direct(ip_range, log_callback)
-            
+        # First, try to get IPs from Windows ARP cache (fast and reliable)
+        log("Checking Windows ARP cache for known devices...")
+        arp_cache_ips = self._get_arp_cache_ips(ip_range)
+        
+        if arp_cache_ips:
+            log(f"Found {len(arp_cache_ips)} device(s) in ARP cache: {', '.join(arp_cache_ips)}")
             scan_results = {}
             
-            for element in answered_list:
+            for ip in arp_cache_ips:
                 if self.stop_flag:
                     break
                 
-                ip = element[1].psrc
                 log(f"Scanning ports on {ip}...")
-                
                 open_ports = self._scan_specific_ports(ip, NVR_PORTS)
                 
                 if open_ports:
                     scan_results[ip] = open_ports
                     log(f"  Found open ports: {open_ports}")
             
-            return scan_results
+            if scan_results:
+                return scan_results
+        
+        # If ARP cache didn't find NVRs, try broadcast ARP scan
+        try:
+            log("Performing broadcast ARP scan to find additional devices...")
+            
+            # Create ARP request
+            arp_request = ARP(pdst=ip_range)
+            broadcast = Ether(dst='ff:ff:ff:ff:ff:ff')
+            arp_request_broadcast = broadcast / arp_request
+            
+            # Send and receive packets with shorter timeout
+            answered_list = srp(arp_request_broadcast, timeout=3, inter=0.1, verbose=False)[0]
+            
+            # Filter out IPs we already checked from ARP cache
+            new_ips = []
+            for element in answered_list:
+                ip = element[1].psrc
+                if ip not in arp_cache_ips:
+                    new_ips.append(ip)
+            
+            if new_ips:
+                log(f"Found {len(new_ips)} additional device(s) via ARP scan")
+                scan_results = scan_results if 'scan_results' in locals() else {}
+                
+                for ip in new_ips:
+                    if self.stop_flag:
+                        break
+                    
+                    log(f"Scanning ports on {ip}...")
+                    open_ports = self._scan_specific_ports(ip, NVR_PORTS)
+                    
+                    if open_ports:
+                        scan_results[ip] = open_ports
+                        log(f"  Found open ports: {open_ports}")
+                
+                if scan_results:
+                    return scan_results
             
         except Exception as e:
             error_msg = str(e)
             if "winpcap" in error_msg.lower() or "npcap" in error_msg.lower():
-                log("ARP scan not available (Npcap not installed). Using direct IP range scan...")
-                return self._scan_network_direct(ip_range, log_callback)
+                log("ARP scan not available (Npcap not installed).")
             else:
-                if log_callback:
-                    log(f"ERROR in network scan: {error_msg}")
-                # Fallback to direct scan
-                return self._scan_network_direct(ip_range, log_callback)
+                log(f"ARP scan error: {error_msg}")
+        
+        # If still no NVRs found, fall back to direct IP scanning (but faster)
+        log("No NVRs found via ARP. Using optimized direct IP range scan...")
+        return self._scan_network_direct(ip_range, log_callback)
     
     def _scan_network_direct(self, ip_range, log_callback=None):
         """
@@ -487,10 +554,11 @@ class WindowsNVRDiscovery:
             if log_callback:
                 log_callback(message)
         
-        for substream in substream_formats:
+        for format_idx, substream in enumerate(substream_formats, 1):
             if self.stop_flag:
                 return [], None
             
+            log(f"    Testing format {format_idx}/{len(substream_formats)}: {substream}")
             active_channels = []
             
             # Test first few channels to see if format works
@@ -499,13 +567,15 @@ class WindowsNVRDiscovery:
                     return [], None
                 
                 rtsp_url = f'rtsp://{encoded_username}:{encoded_password}@{ip}:{port}{substream.replace("{i}", str(i))}'
+                log(f"      Testing channel {i}...")
                 
-                if self._test_rtsp_stream(rtsp_url):
+                if self._test_rtsp_stream(rtsp_url, log):
                     active_channels.append(i)
+                    log(f"      ✓ Channel {i} is active")
             
             # If we found channels, continue testing the rest
             if active_channels:
-                log(f"    Format '{substream}' works! Testing remaining channels...")
+                log(f"    Format '{substream}' works! Found {len(active_channels)} channel(s). Testing remaining channels...")
                 
                 for i in range(5, MAX_CHANNELS + 1):
                     if self.stop_flag:
@@ -513,23 +583,35 @@ class WindowsNVRDiscovery:
                     
                     rtsp_url = f'rtsp://{encoded_username}:{encoded_password}@{ip}:{port}{substream.replace("{i}", str(i))}'
                     
-                    if self._test_rtsp_stream(rtsp_url):
+                    if self._test_rtsp_stream(rtsp_url, log):
                         active_channels.append(i)
+                        if len(active_channels) % 10 == 0:
+                            log(f"      Found {len(active_channels)} active channels so far...")
+                    elif i % 10 == 0:
+                        log(f"      Tested {i} channels, found {len(active_channels)} active so far...")
                 
                 return active_channels, substream
+            else:
+                log(f"    Format '{substream}' - no active channels found")
         
         return [], None
     
-    def _test_rtsp_stream(self, rtsp_url):
+    def _test_rtsp_stream(self, rtsp_url, log_callback=None):
         """
         Test if an RTSP stream is accessible
         
         Args:
             rtsp_url: RTSP URL to test
+            log_callback: Optional logging function
         
         Returns:
             True if stream is accessible, False otherwise
         """
+        def log(message):
+            if log_callback:
+                log_callback(message)
+        
+        cap = None
         try:
             # Suppress OpenCV warnings
             import os
@@ -539,19 +621,60 @@ class WindowsNVRDiscovery:
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")
                 
-                cap = cv2.VideoCapture(rtsp_url)
+                log(f"      Connecting to RTSP stream...")
+                start_time = time.time()
+                
+                # Create VideoCapture with timeout
+                cap = cv2.VideoCapture(rtsp_url, cv2.CAP_FFMPEG)
+                
+                # Set timeouts (in milliseconds)
                 cap.set(cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, RTSP_OPEN_TIMEOUT)
                 cap.set(cv2.CAP_PROP_READ_TIMEOUT_MSEC, RTSP_READ_TIMEOUT)
                 
-                if cap.isOpened():
-                    # Try to read a frame
+                # Try to open with timeout
+                if not cap.isOpened():
+                    elapsed = time.time() - start_time
+                    log(f"      ✗ Failed to open stream (took {elapsed:.1f}s)")
+                    if cap:
+                        cap.release()
+                    return False
+                
+                open_elapsed = time.time() - start_time
+                log(f"      Stream opened (took {open_elapsed:.1f}s), reading frame...")
+                
+                # Try to read a frame with timeout
+                read_start = time.time()
+                ret = False
+                frame = None
+                max_read_time = RTSP_READ_TIMEOUT / 1000.0
+                
+                # Try reading with timeout protection
+                attempts = 0
+                while time.time() - read_start < max_read_time:
+                    attempts += 1
                     ret, frame = cap.read()
+                    if ret and frame is not None:
+                        read_elapsed = time.time() - read_start
+                        log(f"      ✓ Frame read successfully (took {read_elapsed:.1f}s, {attempts} attempt(s))")
+                        if cap:
+                            cap.release()
+                        return True
+                    time.sleep(0.1)  # Small delay between attempts
+                
+                read_elapsed = time.time() - read_start
+                log(f"      ✗ Failed to read frame (took {read_elapsed:.1f}s, {attempts} attempt(s))")
+                if cap:
                     cap.release()
-                    return ret and frame is not None
+                return False
                 
-                cap.release()
-                
-        except Exception:
-            pass
+        except Exception as e:
+            elapsed = time.time() - start_time if 'start_time' in locals() else 0
+            log(f"      ✗ Exception testing stream: {str(e)} (took {elapsed:.1f}s)")
+            if cap:
+                try:
+                    cap.release()
+                except:
+                    pass
+            return False
         
         return False
