@@ -8,3 +8,7 @@ __pycache__/
 logs/
 image/
 images/
+windows_app/build/
+windows_app/dist/
+windows_app/installer_output/
+windows_app/NVRDiscovery.spec

@@ -4,6 +4,8 @@ import platform
 import subprocess
 import cv2
 import time
+import os
+import getpass
 from urllib.parse import quote
 from scapy.all import ARP, Ether, srp
 from windows_utils.windows_common import (
@@ -52,10 +54,17 @@ class WindowsNVRDiscovery:
             finally:
                 s.close()
             
+            # Get current username
+            try:
+                username = os.getenv('USERNAME') or getpass.getuser()
+            except Exception:
+                username = 'unknown'
+            
             return {
                 'device_id': mac,
                 'hostname': hostname,
                 'ip_address': ip_address,
+                'username': username,
                 'os': platform.system(),
                 'os_version': platform.version()
             }
@@ -64,6 +73,7 @@ class WindowsNVRDiscovery:
                 'device_id': 'unknown',
                 'hostname': 'unknown',
                 'ip_address': 'unknown',
+                'username': 'unknown',
                 'os': platform.system(),
                 'os_version': platform.version()
             }

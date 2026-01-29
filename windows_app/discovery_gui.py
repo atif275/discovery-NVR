@@ -1,13 +1,14 @@
 import sys
 import threading
-import queue
+import time
 from datetime import datetime
 from PyQt5.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, 
                              QHBoxLayout, QPushButton, QLabel, QLineEdit, 
                              QTextEdit, QGroupBox, QProgressBar, QMessageBox)
 from PyQt5.QtCore import Qt, QTimer, pyqtSignal, QObject
-from PyQt5.QtGui import QFont, QIcon
+from PyQt5.QtGui import QFont
 from windows_utils.windows_discovery import WindowsNVRDiscovery
+from windows_utils.backend_api import BackendAPI
 from windows_utils.windows_common import (
     DISCOVERY_STATUS_STARTUP,
     DISCOVERY_STATUS_DISCOVERING,
@@ -16,7 +17,8 @@ from windows_utils.windows_common import (
     DISCOVERY_STATUS_NVR_AUTHENTICATION_FAILURE,
     DISCOVERY_STATUS_NO_FEED,
     DEVICE_STATUS_ONLINE,
-    DEVICE_STATUS_OFFLINE
+    DEVICE_STATUS_OFFLINE,
+    POLL_INTERVAL_SECONDS
 )
 
 
@@ -26,29 +28,37 @@ class LogSignals(QObject):
     status_update = pyqtSignal(str)
     progress_update = pyqtSignal(int)
     discovery_complete = pyqtSignal(dict)
+    device_info_updated = pyqtSignal(dict)
+    credentials_uploaded = pyqtSignal(bool, str)
 
 
 class NVRDiscoveryGUI(QMainWindow):
     def __init__(self):
         super().__init__()
         self.discovery = WindowsNVRDiscovery()
+        self.backend_api = BackendAPI()
         self.log_signals = LogSignals()
         self.is_discovering = False
-        self.monitoring_thread = None
+        self.is_polling = False
+        self.polling_timer = None
+        self.device_registered = False
+        self.credentials_uploaded = False
         
         # Connect signals
         self.log_signals.log_message.connect(self.append_log)
         self.log_signals.status_update.connect(self.update_status_label)
         self.log_signals.progress_update.connect(self.update_progress)
         self.log_signals.discovery_complete.connect(self.on_discovery_complete)
+        self.log_signals.device_info_updated.connect(self.update_device_info_from_backend)
+        self.log_signals.credentials_uploaded.connect(self.on_credentials_uploaded)
         
         self.init_ui()
-        self.check_dependencies()
+        self.load_device_info()
         
     def init_ui(self):
         """Initialize the user interface"""
         self.setWindowTitle("NVR Discovery Tool - Windows Edition")
-        self.setGeometry(100, 100, 900, 700)
+        self.setGeometry(100, 100, 1000, 800)
         
         # Central widget
         central_widget = QWidget()
@@ -71,21 +81,31 @@ class NVRDiscoveryGUI(QMainWindow):
         self.device_id_label = QLabel("Device ID: Detecting...")
         self.ip_address_label = QLabel("IP Address: Detecting...")
         self.hostname_label = QLabel("Hostname: Detecting...")
+        self.user_label = QLabel("User: Detecting...")
+        self.device_status_label = QLabel("Device Status: Not Registered")
+        self.discovery_status_label = QLabel("Discovery Status: -")
+        self.nvr_usernames_label = QLabel("NVR Usernames: -")
+        self.nvr_passwords_label = QLabel("NVR Passwords: -")
         
         device_layout.addWidget(self.device_id_label)
         device_layout.addWidget(self.ip_address_label)
         device_layout.addWidget(self.hostname_label)
+        device_layout.addWidget(self.user_label)
+        device_layout.addWidget(self.device_status_label)
+        device_layout.addWidget(self.discovery_status_label)
+        device_layout.addWidget(self.nvr_usernames_label)
+        device_layout.addWidget(self.nvr_passwords_label)
         device_group.setLayout(device_layout)
         main_layout.addWidget(device_group)
         
-        # Credentials Group
-        creds_group = QGroupBox("NVR Credentials")
+        # Credentials Group (initially visible but may be hidden)
+        self.creds_group = QGroupBox("NVR Credentials")
         creds_layout = QVBoxLayout()
         
         # Username
         username_layout = QHBoxLayout()
         username_label = QLabel("Username(s):")
-        username_label.setFixedWidth(100)
+        username_label.setFixedWidth(120)
         self.username_input = QLineEdit()
         self.username_input.setPlaceholderText("Enter username(s) separated by comma (e.g., admin, user)")
         username_layout.addWidget(username_label)
@@ -95,7 +115,7 @@ class NVRDiscoveryGUI(QMainWindow):
         # Password
         password_layout = QHBoxLayout()
         password_label = QLabel("Password(s):")
-        password_label.setFixedWidth(100)
+        password_label.setFixedWidth(120)
         self.password_input = QLineEdit()
         self.password_input.setPlaceholderText("Enter password(s) separated by comma (e.g., admin123, pass123)")
         self.password_input.setEchoMode(QLineEdit.Password)
@@ -112,8 +132,9 @@ class NVRDiscoveryGUI(QMainWindow):
         show_pass_layout.addWidget(self.show_password_btn)
         creds_layout.addLayout(show_pass_layout)
         
-        creds_group.setLayout(creds_layout)
-        main_layout.addWidget(creds_group)
+        self.creds_group.setLayout(creds_layout)
+        main_layout.addWidget(self.creds_group)
+        self.creds_group.setVisible(False)  # Initially hidden
         
         # Status Group
         status_group = QGroupBox("Discovery Status")
@@ -137,6 +158,11 @@ class NVRDiscoveryGUI(QMainWindow):
         self.start_btn.clicked.connect(self.start_discovery)
         self.start_btn.setStyleSheet("background-color: #4CAF50; color: white; font-size: 12pt; padding: 10px;")
         
+        self.upload_btn = QPushButton("Upload Credentials")
+        self.upload_btn.clicked.connect(self.upload_credentials)
+        self.upload_btn.setStyleSheet("background-color: #2196F3; color: white; font-size: 12pt; padding: 10px;")
+        self.upload_btn.setVisible(False)
+        
         self.stop_btn = QPushButton("Stop Discovery")
         self.stop_btn.clicked.connect(self.stop_discovery)
         self.stop_btn.setEnabled(False)
@@ -146,6 +172,7 @@ class NVRDiscoveryGUI(QMainWindow):
         self.clear_log_btn.clicked.connect(self.clear_log)
         
         button_layout.addWidget(self.start_btn)
+        button_layout.addWidget(self.upload_btn)
         button_layout.addWidget(self.stop_btn)
         button_layout.addWidget(self.clear_log_btn)
         main_layout.addLayout(button_layout)
@@ -171,45 +198,6 @@ class NVRDiscoveryGUI(QMainWindow):
         
         results_group.setLayout(results_layout)
         main_layout.addWidget(results_group)
-        
-        # Load device info
-        self.load_device_info()
-        
-    def check_dependencies(self):
-        """Check if required dependencies are installed"""
-        self.append_log("Checking dependencies...")
-        
-        missing_deps = []
-        
-        try:
-            import cv2
-            self.append_log("✓ OpenCV installed")
-        except ImportError:
-            missing_deps.append("opencv-python")
-            self.append_log("✗ OpenCV not found")
-        
-        try:
-            import requests
-            self.append_log("✓ Requests installed")
-        except ImportError:
-            missing_deps.append("requests")
-            self.append_log("✗ Requests not found")
-        
-        try:
-            from scapy.all import ARP
-            self.append_log("✓ Scapy installed")
-        except ImportError:
-            missing_deps.append("scapy")
-            self.append_log("✗ Scapy not found")
-        
-        if missing_deps:
-            self.append_log(f"\n⚠ Missing dependencies: {', '.join(missing_deps)}")
-            self.append_log("Please run: pip install " + " ".join(missing_deps))
-            QMessageBox.warning(self, "Missing Dependencies", 
-                              f"Missing dependencies detected:\n{', '.join(missing_deps)}\n\n"
-                              f"Please run:\npip install {' '.join(missing_deps)}")
-        else:
-            self.append_log("✓ All dependencies installed\n")
     
     def load_device_info(self):
         """Load and display device information"""
@@ -218,11 +206,14 @@ class NVRDiscoveryGUI(QMainWindow):
         self.device_id_label.setText(f"Device ID: {device_info['device_id']}")
         self.ip_address_label.setText(f"IP Address: {device_info['ip_address']}")
         self.hostname_label.setText(f"Hostname: {device_info['hostname']}")
+        self.user_label.setText(f"User: {device_info.get('username', 'Unknown')}")
         
         self.append_log(f"Device ID: {device_info['device_id']}")
         self.append_log(f"IP Address: {device_info['ip_address']}")
         self.append_log(f"Hostname: {device_info['hostname']}")
+        self.append_log(f"User: {device_info.get('username', 'Unknown')}")
         self.append_log("")
+        self.append_log("Click 'Start Discovery' to check device registration and begin discovery process.")
     
     def toggle_password_visibility(self):
         """Toggle password visibility"""
@@ -234,16 +225,186 @@ class NVRDiscoveryGUI(QMainWindow):
             self.show_password_btn.setText("Show Passwords")
     
     def start_discovery(self):
-        """Start the NVR discovery process"""
+        """Start the discovery process - check device registration first"""
+        if self.is_discovering:
+            return
+        
+        self.append_log("=" * 70)
+        self.append_log("Checking device registration...")
+        self.append_log("=" * 70)
+        
+        self.start_btn.setEnabled(False)
+        self.update_status_label("Checking registration...")
+        
+        # Check device registration in a separate thread
+        check_thread = threading.Thread(
+            target=self.check_device_registration,
+            daemon=True
+        )
+        check_thread.start()
+    
+    def check_device_registration(self):
+        """Check if device is registered with backend"""
+        try:
+            device_info = self.discovery.get_device_info()
+            device_id = device_info['device_id']
+            
+            self.log_signals.log_message.emit(f"Querying backend for device: {device_id}")
+            
+            # Get device info from backend
+            status_code, device_data, discovered_nvrs = self.backend_api.get_device_info(device_id)
+            
+            if status_code == 200 and device_data:
+                # Device is registered
+                self.log_signals.log_message.emit("Device found in backend database")
+                self.device_registered = True
+                self.log_signals.device_info_updated.emit(device_data)
+                
+                # Check if credentials are available
+                if device_data.get('nvr_usernames') and device_data.get('nvr_passwords'):
+                    self.log_signals.log_message.emit("Credentials found. Starting discovery...")
+                    # Start discovery with existing credentials
+                    self.start_nvr_discovery(
+                        device_data['nvr_usernames'],
+                        device_data['nvr_passwords']
+                    )
+                else:
+                    self.log_signals.log_message.emit("No credentials found. Please enter credentials.")
+                    self.log_signals.status_update.emit("Waiting for credentials...")
+                    # Show credentials input
+                    self.show_credentials_input()
+                    
+            elif status_code == 404:
+                # Device not registered
+                self.log_signals.log_message.emit("Device not registered. Registering device...")
+                self.register_device()
+            else:
+                self.log_signals.log_message.emit(f"Error checking device: Status code {status_code}")
+                self.log_signals.status_update.emit("Error checking registration")
+                self.start_btn.setEnabled(True)
+                
+        except Exception as e:
+            self.log_signals.log_message.emit(f"ERROR: {str(e)}")
+            self.log_signals.status_update.emit("Error occurred")
+            self.start_btn.setEnabled(True)
+    
+    def register_device(self):
+        """Register device with backend"""
+        try:
+            device_info = self.discovery.get_device_info()
+            device_id = device_info['device_id']
+            hostname = device_info['hostname']
+            ip_address = device_info['ip_address']
+            username = device_info.get('username')
+            
+            self.log_signals.log_message.emit(f"Registering device: {device_id}")
+            
+            status_code, response_data = self.backend_api.register_device(
+                device_id, hostname, ip_address, username
+            )
+            
+            if status_code == 201:
+                self.log_signals.log_message.emit("Device registered successfully")
+                self.device_registered = True
+                
+                # Update device info display
+                device_data = {
+                    'edge_device_id': device_id,
+                    'hostname': hostname,
+                    'ip_address': ip_address,
+                    'tailscale_user': username,
+                    'device_status': DEVICE_STATUS_ONLINE,
+                    'discovery_status': DISCOVERY_STATUS_STARTUP,
+                    'nvr_usernames': None,
+                    'nvr_passwords': None
+                }
+                self.log_signals.device_info_updated.emit(device_data)
+                
+                # Show credentials input
+                self.log_signals.log_message.emit("Please enter NVR credentials and click 'Upload Credentials'")
+                self.log_signals.status_update.emit("Waiting for credentials...")
+                self.show_credentials_input()
+            else:
+                self.log_signals.log_message.emit(f"Failed to register device: Status code {status_code}")
+                self.log_signals.status_update.emit("Registration failed")
+                self.start_btn.setEnabled(True)
+                
+        except Exception as e:
+            self.log_signals.log_message.emit(f"ERROR registering device: {str(e)}")
+            self.log_signals.status_update.emit("Registration error")
+            self.start_btn.setEnabled(True)
+    
+    def show_credentials_input(self):
+        """Show credentials input fields and upload button"""
+        self.creds_group.setVisible(True)
+        self.upload_btn.setVisible(True)
+        self.start_btn.setEnabled(True)
+    
+    def upload_credentials(self):
+        """Upload credentials to backend"""
         # Get credentials
         usernames = [u.strip() for u in self.username_input.text().split(',') if u.strip()]
         passwords = [p.strip() for p in self.password_input.text().split(',') if p.strip()]
         
         if not usernames or not passwords:
             QMessageBox.warning(self, "Missing Credentials", 
-                              "Please enter at least one username and password before starting discovery")
+                              "Please enter at least one username and password")
             return
         
+        self.upload_btn.setEnabled(False)
+        self.append_log("=" * 70)
+        self.append_log("Uploading credentials to backend...")
+        self.append_log(f"Usernames: {', '.join(usernames)}")
+        self.append_log(f"Passwords: {'*' * len(passwords[0])} ({len(passwords)} password(s))")
+        
+        # Upload in a separate thread
+        upload_thread = threading.Thread(
+            target=self.upload_credentials_thread,
+            args=(usernames, passwords),
+            daemon=True
+        )
+        upload_thread.start()
+    
+    def upload_credentials_thread(self, usernames, passwords):
+        """Upload credentials in a separate thread"""
+        try:
+            device_info = self.discovery.get_device_info()
+            device_id = device_info['device_id']
+            
+            status_code, response_data = self.backend_api.submit_credentials(
+                device_id, usernames, passwords
+            )
+            
+            if status_code == 200:
+                self.log_signals.log_message.emit("Credentials uploaded successfully")
+                self.log_signals.log_message.emit("Starting discovery process...")
+                self.credentials_uploaded = True
+                self.log_signals.credentials_uploaded.emit(True, "Credentials uploaded successfully")
+                
+                # Start discovery
+                self.start_nvr_discovery(usernames, passwords)
+            else:
+                error_msg = f"Failed to upload credentials: Status code {status_code}"
+                self.log_signals.log_message.emit(error_msg)
+                self.log_signals.credentials_uploaded.emit(False, error_msg)
+                self.upload_btn.setEnabled(True)
+                
+        except Exception as e:
+            error_msg = f"ERROR uploading credentials: {str(e)}"
+            self.log_signals.log_message.emit(error_msg)
+            self.log_signals.credentials_uploaded.emit(False, error_msg)
+            self.upload_btn.setEnabled(True)
+    
+    def on_credentials_uploaded(self, success, message):
+        """Handle credentials upload completion"""
+        if success:
+            self.upload_btn.setVisible(False)
+            self.creds_group.setVisible(False)
+        else:
+            QMessageBox.warning(self, "Upload Failed", message)
+    
+    def start_nvr_discovery(self, usernames, passwords):
+        """Start the actual NVR discovery process"""
         self.is_discovering = True
         self.start_btn.setEnabled(False)
         self.stop_btn.setEnabled(True)
@@ -257,6 +418,10 @@ class NVRDiscoveryGUI(QMainWindow):
         self.append_log(f"Usernames: {', '.join(usernames)}")
         self.append_log(f"Passwords: {'*' * len(passwords[0])} ({len(passwords)} password(s))")
         self.append_log("=" * 70)
+        
+        # Update discovery status
+        device_info = self.discovery.get_device_info()
+        self.backend_api.update_discovery_status(device_info['device_id'], DISCOVERY_STATUS_DISCOVERING)
         
         # Start discovery in a separate thread
         discovery_thread = threading.Thread(
@@ -287,6 +452,29 @@ class NVRDiscoveryGUI(QMainWindow):
             self.log_signals.status_update.emit("Error occurred")
             self.log_signals.progress_update.emit(0)
     
+    def update_device_info_from_backend(self, device_data):
+        """Update device information from backend response"""
+        self.device_status_label.setText(f"Device Status: {device_data.get('device_status', 'Unknown')}")
+        self.discovery_status_label.setText(f"Discovery Status: {device_data.get('discovery_status', '-')}")
+        
+        nvr_usernames = device_data.get('nvr_usernames')
+        nvr_passwords = device_data.get('nvr_passwords')
+        
+        if nvr_usernames:
+            self.nvr_usernames_label.setText(f"NVR Usernames: {', '.join(nvr_usernames) if isinstance(nvr_usernames, list) else nvr_usernames}")
+        else:
+            self.nvr_usernames_label.setText("NVR Usernames: -")
+        
+        if nvr_passwords:
+            # Show masked passwords
+            if isinstance(nvr_passwords, list):
+                masked = ['*' * len(p) for p in nvr_passwords]
+                self.nvr_passwords_label.setText(f"NVR Passwords: {', '.join(masked)}")
+            else:
+                self.nvr_passwords_label.setText(f"NVR Passwords: {'*' * len(str(nvr_passwords))}")
+        else:
+            self.nvr_passwords_label.setText("NVR Passwords: -")
+    
     def thread_safe_log(self, message):
         """Thread-safe logging"""
         self.log_signals.log_message.emit(message)
@@ -306,6 +494,15 @@ class NVRDiscoveryGUI(QMainWindow):
         
         status = results.get('status', 'UNKNOWN')
         nvrs = results.get('nvrs', [])
+        
+        # Update discovery status in backend
+        device_info = self.discovery.get_device_info()
+        self.backend_api.update_discovery_status(device_info['device_id'], status)
+        
+        # Post discovered NVRs to backend
+        if nvrs:
+            success_count, failed_count = self.backend_api.post_discovered_nvrs(nvrs)
+            self.append_log(f"Posted {success_count} NVR(s) to backend, {failed_count} failed")
         
         self.append_log("=" * 70)
         self.append_log(f"Discovery Complete - Status: {status}")

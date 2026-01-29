@@ -6,6 +6,7 @@ PyQt5==5.15.10
 
 # Network and Video Processing
 opencv-python==4.8.1.78
+numpy<2.0  # Required for OpenCV 4.8.1.78 compatibility
 scapy==2.5.0
 requests==2.31.0
 

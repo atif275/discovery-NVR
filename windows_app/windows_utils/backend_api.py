@@ -13,7 +13,7 @@ class BackendAPI:
     def __init__(self):
         self.base_url = f"https://{BASE_BACKEND_URL}"
     
-    def register_device(self, device_id, hostname, ip_address):
+    def register_device(self, device_id, hostname, ip_address, username=None):
         """
         Register a Windows device with the backend
         
@@ -21,18 +21,23 @@ class BackendAPI:
             device_id: Device MAC address
             hostname: Windows hostname
             ip_address: Local IP address
+            username: Current Windows username (optional)
         
         Returns:
             Tuple of (status_code, response_data)
         """
+        # Add _windows suffix to hostname for identification
+        machine_name = f"{hostname}_windows"
+        
         payload = {
             "edge_device_id": device_id,
-            "hostname": hostname,
-            "ip_address": ip_address,
-            "device_type": "windows",
+            "tailscale_ip": ip_address,
+            "tailscale_machine_name": machine_name,
             "device_status": "ONLINE",
             "discovery_status": "STARTUP"
         }
+        if username:
+            payload["tailscale_user"] = username
         
         try:
             response = requests.post(
@@ -134,13 +139,18 @@ class BackendAPI:
         failed_count = 0
         
         for nvr in discovered_nvrs:
+            # Match exact payload structure from utils/utils.py
+            channels = nvr.get("channels", [])
+            if isinstance(channels, list):
+                channels = len(channels)
+            
             payload = {
                 "edge_device_id": nvr["edge_device_id"],
                 "ip_address": nvr["ip_address"],
                 "port": nvr["port"],
                 "username": nvr.get("username"),
                 "password": nvr.get("password"),
-                "channels": nvr["channels"],
+                "channels": channels,
                 "substream_format": nvr.get("substream_format"),
                 "rtsp_urls": nvr.get("rtsp_urls", []),
                 "nvr_status": nvr["nvr_status"]
@@ -188,8 +198,11 @@ class BackendAPI:
                 
                 device_data = {
                     "edge_device_id": data["edge_device_id"],
-                    "device_status": data["device_status"],
-                    "discovery_status": data["discovery_status"],
+                    "hostname": data.get("tailscale_machine_name", "").replace("_windows", ""),  # Remove _windows suffix for display
+                    "ip_address": data.get("tailscale_ip"),
+                    "tailscale_user": data.get("tailscale_user"),
+                    "device_status": data.get("device_status"),
+                    "discovery_status": data.get("discovery_status"),
                     "nvr_usernames": data.get("nvr_usernames"),
                     "nvr_passwords": data.get("nvr_passwords")
                 }
