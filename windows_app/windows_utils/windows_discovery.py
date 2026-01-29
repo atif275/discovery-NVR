@@ -296,6 +296,7 @@ class WindowsNVRDiscovery:
             if log_callback:
                 log_callback(message)
         
+        # Try ARP scan first (requires Npcap)
         try:
             log("Performing ARP scan to find active devices...")
             
@@ -327,8 +328,87 @@ class WindowsNVRDiscovery:
             return scan_results
             
         except Exception as e:
+            error_msg = str(e)
+            if "winpcap" in error_msg.lower() or "npcap" in error_msg.lower():
+                log("ARP scan not available (Npcap not installed). Using direct IP range scan...")
+                return self._scan_network_direct(ip_range, log_callback)
+            else:
+                if log_callback:
+                    log(f"ERROR in network scan: {error_msg}")
+                # Fallback to direct scan
+                return self._scan_network_direct(ip_range, log_callback)
+    
+    def _scan_network_direct(self, ip_range, log_callback=None):
+        """
+        Scan network directly without ARP (fallback when Npcap is not available)
+        Scans all IPs in the range for open NVR ports
+        
+        Args:
+            ip_range: IP range to scan (e.g., "192.168.1.0/24")
+            log_callback: Optional logging function
+        
+        Returns:
+            Dictionary mapping IP addresses to lists of open ports
+        """
+        def log(message):
             if log_callback:
-                log(f"ERROR in network scan: {str(e)}")
+                log_callback(message)
+        
+        try:
+            # Parse IP range (e.g., "192.168.1.0/24")
+            ip_parts = ip_range.split('/')
+            if len(ip_parts) != 2:
+                return {}
+            
+            base_ip = ip_parts[0]
+            prefix = int(ip_parts[1])
+            
+            if prefix != 24:
+                log(f"Warning: Only /24 networks supported, got /{prefix}")
+                return {}
+            
+            # Extract network base
+            base_parts = base_ip.split('.')
+            if len(base_parts) != 4:
+                return {}
+            
+            network_base = f"{base_parts[0]}.{base_parts[1]}.{base_parts[2]}"
+            
+            log(f"Scanning IP range {network_base}.1-254 for open NVR ports...")
+            log("This may take a few minutes...")
+            
+            scan_results = {}
+            total_ips = 254
+            scanned = 0
+            
+            # Scan all IPs in the range (1-254)
+            for host in range(1, 255):
+                if self.stop_flag:
+                    break
+                
+                ip = f"{network_base}.{host}"
+                scanned += 1
+                
+                # Progress update every 50 IPs
+                if scanned % 50 == 0:
+                    log(f"Scanned {scanned}/{total_ips} IPs...")
+                
+                open_ports = self._scan_specific_ports(ip, NVR_PORTS)
+                
+                if open_ports:
+                    scan_results[ip] = open_ports
+                    log(f"  Found open ports on {ip}: {open_ports}")
+            
+            if scan_results:
+                log(f"Found {len(scan_results)} device(s) with open NVR ports")
+            else:
+                log("No devices found with open NVR ports")
+            
+            return scan_results
+            
+        except Exception as e:
+            if log_callback:
+                log(f"ERROR in direct network scan: {str(e)}")
             return {}
     
     def _scan_specific_ports(self, ip, ports):

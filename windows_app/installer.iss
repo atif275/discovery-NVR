@@ -29,12 +29,12 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: checkedonce
-Name: "installnpcap"; Description: "Install Npcap (Required for network scanning)"; GroupDescription: "Dependencies"; Flags: checkedonce
+Name: "installnpcap"; Description: "Install Npcap (Required for fast network scanning)"; GroupDescription: "Dependencies"; Flags: checkedonce
 
 [Files]
 Source: "dist\NVRDiscovery.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "windows_utils\*"; DestDir: "{app}\windows_utils"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "dependencies\npcap-*.exe"; DestDir: "{tmp}"; Flags: deleteafterinstall; Check: NpcapInstallerExists
+Source: "dependencies\npcap-1.86.exe"; DestDir: "{tmp}"; Flags: deleteafterinstall
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
@@ -42,7 +42,7 @@ Name: "{group}\Uninstall {#MyAppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
 [Run]
-Filename: "{code:GetNpcapInstallerPath}"; Parameters: "/S /NPF_START=yes /WINPCAP=no"; StatusMsg: "Installing Npcap..."; Flags: runhidden waituntilterminated; Tasks: installnpcap; Check: NpcapInstallerExists and not IsNpcapInstalled
+Filename: "{code:GetNpcapInstallerPath}"; Parameters: "/NPF_START=yes /WINPCAP=no"; StatusMsg: "Installing Npcap (please follow the Npcap installer prompts)..."; Flags: waituntilterminated shellexec; Tasks: installnpcap; Check: NpcapInstallerInTemp and not IsNpcapInstalled; AfterInstall: VerifyNpcapAfterInstall
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
 
 [Code]
@@ -53,51 +53,110 @@ function NpcapInstallerExists: Boolean;
 var
   FindRec: TFindRec;
   SearchPath: String;
+  SourceDir: String;
 begin
   Result := False;
-  SearchPath := ExpandConstant('{src}\dependencies\npcap-*.exe');
+  
+  // Check in the source directory (where installer was built from)
+  SourceDir := ExpandConstant('{src}');
+  SearchPath := SourceDir + '\dependencies\npcap-*.exe';
   if FindFirst(SearchPath, FindRec) then
   begin
     try
-      NpcapInstallerPath := ExpandConstant('{src}\dependencies\') + FindRec.Name;
+      NpcapInstallerPath := SourceDir + '\dependencies\' + FindRec.Name;
       Result := True;
     finally
       FindClose(FindRec);
+    end;
+  end
+  else
+  begin
+    // Check in the same directory as the installer executable
+    SourceDir := ExtractFileDir(ExpandConstant('{srcexe}'));
+    SearchPath := SourceDir + '\dependencies\npcap-*.exe';
+    if FindFirst(SearchPath, FindRec) then
+    begin
+      try
+        NpcapInstallerPath := SourceDir + '\dependencies\' + FindRec.Name;
+        Result := True;
+      finally
+        FindClose(FindRec);
+      end;
+    end
+    else
+    begin
+      // Check if file was already extracted to temp directory
+      SearchPath := ExpandConstant('{tmp}\npcap-*.exe');
+      if FindFirst(SearchPath, FindRec) then
+      begin
+        try
+          NpcapInstallerPath := ExpandConstant('{tmp}\') + FindRec.Name;
+          Result := True;
+        finally
+          FindClose(FindRec);
+        end;
+      end;
     end;
   end;
 end;
 
 function IsNpcapInstalled: Boolean;
+var
+  NpcapPath: String;
 begin
+  // Check multiple possible locations for Npcap
   Result := FileExists('C:\Windows\System32\Npcap\wpcap.dll') or
-            FileExists('C:\Windows\System32\wpcap.dll');
+            FileExists('C:\Windows\System32\wpcap.dll') or
+            FileExists('C:\Windows\SysWOW64\Npcap\wpcap.dll') or
+            FileExists('C:\Windows\SysWOW64\wpcap.dll');
+  
+  // Also check if Npcap service is registered
+  if not Result then
+  begin
+    NpcapPath := ExpandConstant('{pf}\Npcap');
+    Result := DirExists(NpcapPath);
+  end;
 end;
 
 function InitializeSetup(): Boolean;
 begin
   Result := True;
-  
-  // Check if Npcap is already installed
-  if IsNpcapInstalled then
-  begin
-    // Npcap is already installed, skip installation
-  end
-  else if not NpcapInstallerExists then
-  begin
-    // Npcap installer not found, warn user but allow installation to continue
-    if MsgBox('Warning: Npcap installer not found in dependencies folder.' + #13#10 + #13#10 +
-              'The application will be installed, but network scanning features will not work until Npcap is installed.' + #13#10 + #13#10 +
-              'You can download Npcap from: https://npcap.com/#download' + #13#10 + #13#10 +
-              'Continue with installation?', mbConfirmation, MB_YESNO) = IDNO then
-    begin
-      Result := False;
-    end;
-  end;
+  // Npcap check will happen in [Run] section after files are extracted
+  // No need to check here as files haven't been extracted yet
 end;
 
 function GetNpcapInstallerPath(Param: String): String;
 begin
-  Result := ExpandConstant('{tmp}\') + ExtractFileName(NpcapInstallerPath);
+  // Use exact filename
+  Result := ExpandConstant('{tmp}\npcap-1.86.exe');
+  if not FileExists(Result) then
+  begin
+    Result := '';
+  end;
+end;
+
+function NpcapInstallerInTemp: Boolean;
+begin
+  // Check for exact filename
+  Result := FileExists(ExpandConstant('{tmp}\npcap-1.86.exe'));
+end;
+
+procedure VerifyNpcapAfterInstall();
+var
+  ErrorCode: Integer;
+begin
+  // Wait a moment for installation to complete
+  Sleep(3000);
+  if not IsNpcapInstalled then
+  begin
+    // Try checking again after a longer wait
+    Sleep(2000);
+    if not IsNpcapInstalled then
+    begin
+      // Installation may have failed or requires reboot
+      MsgBox('Npcap installation completed, but verification failed. The application will use fallback network scanning. If you want faster scanning, please install Npcap manually from https://npcap.com', mbInformation, MB_OK);
+    end;
+  end;
 end;
 
 function InitializeUninstall(): Boolean;
