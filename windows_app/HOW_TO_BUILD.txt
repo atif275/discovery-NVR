@@ -1,0 +1,28 @@
+NVR Discovery Tool - Windows Build Instructions
+================================================
+
+SIMPLE STEPS:
+
+1. Download this folder as ZIP from GitHub
+2. Extract on Windows machine
+3. Double-click: build.bat
+4. Wait for build to complete
+5. Find installer: installer_output\NVR_Discovery_Setup.exe
+
+REQUIREMENTS (auto-installed by build.bat):
+- Python 3.8+
+- PyQt5
+- OpenCV
+- Scapy
+- PyInstaller
+
+OPTIONAL (for installer creation):
+- Inno Setup: https://jrsoftware.org/isdl.php
+
+DISTRIBUTE:
+- Send NVR_Discovery_Setup.exe to users
+- Users double-click to install
+- App icon appears on desktop
+- Click icon to run
+
+THAT'S IT!

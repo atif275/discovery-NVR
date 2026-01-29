@@ -1,0 +1,16 @@
+# NVR Discovery Tool - Windows Edition
+# Python 3.8+ required
+
+# GUI Framework
+PyQt5==5.15.10
+
+# Network and Video Processing
+opencv-python==4.8.1.78
+scapy==2.5.0
+requests==2.31.0
+
+# Windows-specific dependencies
+pywin32==306
+
+# For building standalone executable
+pyinstaller==6.3.0
