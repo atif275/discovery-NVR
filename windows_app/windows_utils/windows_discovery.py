@@ -306,9 +306,17 @@ class WindowsNVRDiscovery:
             arp_request_broadcast = broadcast / arp_request
             
             # Send and receive packets
-            answered_list = srp(arp_request_broadcast, timeout=2, verbose=False)[0]
+            # Increased timeout to 5 seconds - some devices respond slowly
+            # Also use inter parameter to space out requests
+            answered_list = srp(arp_request_broadcast, timeout=5, inter=0.1, verbose=False)[0]
             
             log(f"Found {len(answered_list)} active device(s)")
+            
+            # If ARP scan found 0 devices, fall back to direct IP scanning
+            # (some devices don't respond to ARP or are on different network segments)
+            if len(answered_list) == 0:
+                log("ARP scan found no devices. Using direct IP range scan as fallback...")
+                return self._scan_network_direct(ip_range, log_callback)
             
             scan_results = {}
             
