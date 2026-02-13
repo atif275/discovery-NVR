@@ -13,6 +13,7 @@ from utils.common import (
     MAX_CHANNELS,
     DISCARD_FRAMES,
     ENABLE_FEED_CAPTURE,
+    GOLDEN_IPS,
     DISCOVERY_STATUS_READY_TO_ONBOARD,
     DISCOVERY_STATUS_NVR_NOT_FOUND,
     DISCOVERY_STATUS_NVR_AUTHENTICATION_FAILURE,
@@ -272,24 +273,45 @@ def discover_nvrs(edge_device_id, nvr_usernames, nvr_passwords, substream_format
             image_dir.mkdir(exist_ok=True)
             log_message(LOG_FILE_PATH, "[Utils]: Feed capture enabled, image directory created")
         
-        ip_range = identify_ip_range()
-        if not ip_range:
-            log_message(LOG_FILE_PATH, "[Utils]: Failed to identify IP range")
+        # First, check golden IPs if any are configured
+        all_scan_results = {}
+        if GOLDEN_IPS:
+            log_message(LOG_FILE_PATH, "[Utils]: Checking golden IPs first...")
+            golden_results = check_golden_ips()
+            if golden_results:
+                all_scan_results.update(golden_results)
+                log_message(LOG_FILE_PATH, f"[Utils]: Golden IPs check completed - found {len(golden_results)} device(s)")
+            else:
+                log_message(LOG_FILE_PATH, "[Utils]: No devices found in golden IPs, proceeding with full network scan...")
+        else:
+            log_message(LOG_FILE_PATH, "[Utils]: No golden IPs configured, proceeding with full network scan...")
+        
+        # If no devices found in golden IPs, proceed with full network discovery
+        if not all_scan_results:
+            ip_ranges = identify_ip_range()
+            if not ip_ranges:
+                log_message(LOG_FILE_PATH, "[Utils]: Failed to identify IP ranges")
+                return (DISCOVERY_STATUS_NVR_NOT_FOUND, [])
+            
+            # Scan all identified IP ranges
+            for ip_range in ip_ranges:
+                scan_results = scan_network_with_ports(ip_range)
+                if scan_results:
+                    all_scan_results.update(scan_results)
+        
+        if not all_scan_results:
+            log_message(LOG_FILE_PATH, "[Utils]: No devices found with open NVR ports across all networks")
             return (DISCOVERY_STATUS_NVR_NOT_FOUND, [])
         
-        scan_results = scan_network_with_ports(ip_range)
-        if not scan_results:
-            log_message(LOG_FILE_PATH, "[Utils]: No devices found with open NVR ports")
-            return (DISCOVERY_STATUS_NVR_NOT_FOUND, [])
+        devices_with_open_ports = list(all_scan_results.keys())
+        log_message(LOG_FILE_PATH, f"[Utils]: Total devices with open ports to check: {len(devices_with_open_ports)}")
         
-        devices_with_open_ports = list(scan_results.keys())
-        log_message(LOG_FILE_PATH, f"[Utils]: Found {len(devices_with_open_ports)} device(s) with open ports")
-        
-        for ip, ports in scan_results.items():
+        for ip, ports in all_scan_results.items():
             for port in ports:
                 total_nvrs_found += 1
                 credentials_found = False
                 nvr_status = NVR_STATUS_OFFLINE
+                
                 
                 for username in nvr_usernames:
                     if credentials_found:
@@ -501,15 +523,36 @@ def heartbeat_monitor(edge_device_id, edge_device_data, nvr_usernames, nvr_passw
             time.sleep(HEARTBEAT_INTERVAL_SECONDS)
 
 def identify_ip_range():
-    log_message(LOG_FILE_PATH, "[Utils]: Identifying local IP range...")
+    log_message(LOG_FILE_PATH, "[Utils]: Identifying local IP ranges...")
+    ip_ranges = []
+    
     result = subprocess.run(['ip', 'addr'], capture_output=True, text=True)
     for line in result.stdout.split('\n'):
-        if 'inet ' in line and not '127.0.0.1' in line:
+        if 'inet ' in line and not '127.0.0.1' in line and not '172.17.' in line:
             ip = line.split()[1]
             ip_range = ip.split('/')[0] + '/24'
-            log_message(LOG_FILE_PATH, f"[Utils]: Identified IP range: {ip_range}")
-            return ip_range
-    return None
+            ip_ranges.append(ip_range)
+            log_message(LOG_FILE_PATH, f"[Utils]: Found IP range: {ip_range}")
+    
+    # Also add common private IP ranges that might be accessible via routing
+    result = subprocess.run(['ip', 'route'], capture_output=True, text=True)
+    for line in result.stdout.split('\n'):
+        if '/' in line and 'via' in line:
+            parts = line.split()
+            if len(parts) >= 1 and '/' in parts[0]:
+                network = parts[0]
+                # Only add common private networks (192.168.x.0/24, 10.x.x.0/24)
+                if network.startswith('192.168.') or network.startswith('10.'):
+                    if network not in ip_ranges:
+                        ip_ranges.append(network)
+                        log_message(LOG_FILE_PATH, f"[Utils]: Found routed network: {network}")
+    
+    if ip_ranges:
+        log_message(LOG_FILE_PATH, f"[Utils]: Total IP ranges to scan: {len(ip_ranges)}")
+        return ip_ranges
+    
+    log_message(LOG_FILE_PATH, "[Utils]: No IP ranges found, falling back to common ranges")
+    return ['192.168.1.0/24', '192.168.0.0/24']
 
 def scan_specific_ports(ip, ports):
     open_ports = []
@@ -525,6 +568,30 @@ def scan_specific_ports(ip, ports):
     if open_ports:
         log_message(LOG_FILE_PATH, f"[Utils]: Found open ports on {ip}: {open_ports}")
     return open_ports
+
+def check_golden_ips():
+    """
+    Check the golden IPs list for devices with open NVR ports.
+    Returns a dict of {ip: [open_ports]} for IPs with open ports.
+    """
+    log_message(LOG_FILE_PATH, f"[Utils]: Checking golden IPs: {GOLDEN_IPS}")
+    golden_results = {}
+    
+    for ip in GOLDEN_IPS:
+        log_message(LOG_FILE_PATH, f"[Utils]: Checking golden IP {ip}...")
+        open_ports = scan_specific_ports(ip, NVR_PORTS)
+        if open_ports:
+            golden_results[ip] = open_ports
+            log_message(LOG_FILE_PATH, f"[Utils]: Golden IP {ip} has open NVR ports: {open_ports}")
+        else:
+            log_message(LOG_FILE_PATH, f"[Utils]: Golden IP {ip} has no open NVR ports")
+    
+    if golden_results:
+        log_message(LOG_FILE_PATH, f"[Utils]: Found {len(golden_results)} golden IP(s) with open ports")
+    else:
+        log_message(LOG_FILE_PATH, "[Utils]: No golden IPs have open NVR ports")
+    
+    return golden_results
 
 def scan_network_with_ports(ip_range):
     log_message(LOG_FILE_PATH, f"[Utils]: Scanning network {ip_range} for NVR devices...")

@@ -24,6 +24,14 @@ HEARTBEAT_INTERVAL_SECONDS = 60
 LOG_FILE_PATH = "./logs/discovery.log"
 
 NVR_PORTS = [554, 8554, 5540, 1554, 2554, 3554, 5541, 5542]
-MAX_CHANNELS = 64
-DISCARD_FRAMES = 60
+MAX_CHANNELS = 32
+DISCARD_FRAMES = 20
 ENABLE_FEED_CAPTURE = False
+
+# Golden IPs - Priority list of IP addresses to check before full network discovery
+# Add your known NVR IPs here for faster discovery
+GOLDEN_IPS = [
+    "192.168.1.233",
+    "192.168.1.1",
+    "192.168.0.1",
+]
