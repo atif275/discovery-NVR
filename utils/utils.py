@@ -26,6 +26,18 @@ from utils.common import (
 )
 from utils.logger import log_message, rotate_log_files
 
+def normalize_credentials(nvr_usernames, nvr_passwords):
+    usernames = nvr_usernames if isinstance(nvr_usernames, list) else []
+    usernames = [u for u in usernames if u is not None and str(u) != ""]
+
+    # Treat missing/empty password list as blank-password auth.
+    if isinstance(nvr_passwords, list) and len(nvr_passwords) > 0:
+        passwords = [p if p is not None else "" for p in nvr_passwords]
+    else:
+        passwords = [""]
+
+    return usernames, passwords
+
 def get_edge_device(edge_device_id):
     edge_device_data = None
     discovered_nvrs = []
@@ -262,6 +274,13 @@ def discover_nvrs(edge_device_id, nvr_usernames, nvr_passwords, substream_format
     log_message(LOG_FILE_PATH, "[Utils]: Starting NVR discovery...")
     
     try:
+        nvr_usernames, nvr_passwords = normalize_credentials(nvr_usernames, nvr_passwords)
+        if not nvr_usernames:
+            log_message(LOG_FILE_PATH, "[Utils]: No valid NVR usernames provided")
+            return (DISCOVERY_STATUS_NVR_AUTHENTICATION_FAILURE, [])
+        if nvr_passwords == [""]:
+            log_message(LOG_FILE_PATH, "[Utils]: Password list missing/empty. Using blank password fallback ['']")
+
         discovered_nvrs_list = []
         devices_with_open_ports = []
         auth_failed_count = 0

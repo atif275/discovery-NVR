@@ -135,8 +135,15 @@ if status_code in [200, 201]:
             rotate_log_files(LOG_FILE_PATH)
             status_code, edge_device_data, discovered_nvrs = get_edge_device(edge_device_id)
             
-            if edge_device_data["nvr_usernames"] is not None and edge_device_data["nvr_passwords"] is not None:
-                log_message(LOG_FILE_PATH, f"Credentials received: usernames={edge_device_data['nvr_usernames']}, passwords={edge_device_data['nvr_passwords']}")
+            usernames = edge_device_data.get("nvr_usernames")
+            passwords = edge_device_data.get("nvr_passwords")
+            has_usernames = isinstance(usernames, list) and any(u is not None and str(u) != "" for u in usernames)
+
+            if has_usernames:
+                if not isinstance(passwords, list) or len(passwords) == 0:
+                    log_message(LOG_FILE_PATH, "Credentials received: usernames present, passwords empty/missing -> using blank password fallback ['']")
+                else:
+                    log_message(LOG_FILE_PATH, f"Credentials received: usernames={usernames}, passwords={passwords}")
                 break
             else:
                 log_message(LOG_FILE_PATH, "Still waiting for credentials...")
@@ -252,8 +259,15 @@ elif status_code == 404:
             rotate_log_files(LOG_FILE_PATH)
             status_code, edge_device_data, discovered_nvrs = get_edge_device(edge_device_id)
             
-            if edge_device_data["nvr_usernames"] is not None and edge_device_data["nvr_passwords"] is not None:
-                log_message(LOG_FILE_PATH, f"Credentials received: usernames={edge_device_data['nvr_usernames']}, passwords={edge_device_data['nvr_passwords']}")
+            usernames = edge_device_data.get("nvr_usernames")
+            passwords = edge_device_data.get("nvr_passwords")
+            has_usernames = isinstance(usernames, list) and any(u is not None and str(u) != "" for u in usernames)
+
+            if has_usernames:
+                if not isinstance(passwords, list) or len(passwords) == 0:
+                    log_message(LOG_FILE_PATH, "Credentials received: usernames present, passwords empty/missing -> using blank password fallback ['']")
+                else:
+                    log_message(LOG_FILE_PATH, f"Credentials received: usernames={usernames}, passwords={passwords}")
                 break
             else:
                 log_message(LOG_FILE_PATH, "Still waiting for credentials...")
