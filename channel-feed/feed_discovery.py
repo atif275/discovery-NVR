@@ -8,10 +8,10 @@ from urllib.parse import quote
 # =========================
 # CONFIG (edit these)
 # =========================
-NVR_HOST = "99.25.72.245"   # public IP / hostname
+NVR_HOST = "192.168.1.183"   # public IP / hostname
 NVR_PORT = 554               # external RTSP port
 NVR_USER = "admin"
-NVR_PASS = "1234567a"         # will be URL-encoded automatically
+NVR_PASS = "Vijayinc8$"         # will be URL-encoded automatically
 
 CHANNELS = range(1, 33)      # 1..32
 TIMEOUT_SEC = 15
@@ -19,10 +19,11 @@ FRAMES_TO_SKIP = 2          # number of frames to skip before capturing
 
 # Main-stream candidates (format-by-format)
 FORMATS = [
+    ("TVST/TVT (main)", "/?chID={ch}&streamType=main"),
     ("Dahua/Amcrest/CPPlus", "/cam/realmonitor?channel={ch}&subtype=0"),
 
     ("channellls= (main)", "/channel={ch}&streamType=main"),
-    ("TVST/TVT (main)", "/?chID={ch}&streamType=main"),
+    
     ("Other mainStream", "/mainStream{ch}"),
     ("Hikvision/TRENDnet", "/Streaming/Channels/{hik_ch}"),
     ("Other mainStream", "/mainStream{ch}"),
