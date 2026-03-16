@@ -296,29 +296,64 @@ def discover_nvrs(edge_device_id, nvr_usernames, nvr_passwords, substream_format
                         break
                     
                     for password in nvr_passwords:
+                        raw_username = username
+                        raw_password = password
                         encoded_username = quote(username, safe='')
                         encoded_password = quote(password, safe='')
                         
-                        log_message(LOG_FILE_PATH, f"[Utils]: Trying {ip}:{port} with {username}:{password} -> {encoded_username}:{encoded_password}")
-                        
-                        active_channels, successful_format = attempt_channel_discovery(
-                            ip, port, encoded_username, encoded_password, substream_format_list
+                        auth_mode_used = None
+
+                        log_message(
+                            LOG_FILE_PATH,
+                            f"[Utils]: Trying RAW credentials on {ip}:{port} with {raw_username}:{raw_password}"
                         )
+                        active_channels, successful_format = attempt_channel_discovery(
+                            ip, port, raw_username, raw_password, substream_format_list
+                        )
+                        if active_channels and successful_format:
+                            auth_mode_used = "RAW"
+                        else:
+                            if encoded_username != raw_username or encoded_password != raw_password:
+                                log_message(
+                                    LOG_FILE_PATH,
+                                    f"[Utils]: RAW credentials failed on {ip}:{port}. Trying ENCODED fallback {encoded_username}:{encoded_password}"
+                                )
+                                active_channels, successful_format = attempt_channel_discovery(
+                                    ip, port, encoded_username, encoded_password, substream_format_list
+                                )
+                                if active_channels and successful_format:
+                                    auth_mode_used = "ENCODED"
+                                else:
+                                    log_message(
+                                        LOG_FILE_PATH,
+                                        f"[Utils]: ENCODED fallback also failed on {ip}:{port} for {username}:{password}"
+                                    )
+                            else:
+                                log_message(
+                                    LOG_FILE_PATH,
+                                    f"[Utils]: RAW credentials failed on {ip}:{port}. Skipping ENCODED fallback because credentials are unchanged after encoding"
+                                )
                         
                         if active_channels and successful_format:
-                            log_message(LOG_FILE_PATH, f"[Utils]: SUCCESS - Found {len(active_channels)} channels on {ip}:{port}")
+                            stream_username = raw_username if auth_mode_used == "RAW" else encoded_username
+                            stream_password = raw_password if auth_mode_used == "RAW" else encoded_password
+
+                            log_message(
+                                LOG_FILE_PATH,
+                                f"[Utils]: SUCCESS with {auth_mode_used} credentials - Found {len(active_channels)} channels on {ip}:{port}"
+                            )
                             credentials_found = True
                             nvr_status = NVR_STATUS_ONLINE
                             
                             rtsp_urls = []
                             for channel_num in active_channels:
-                                rtsp_url = f'rtsp://{encoded_username}:{encoded_password}@{ip}:{port}{successful_format.replace("{i}", str(channel_num))}'
+                                rtsp_url = f'rtsp://{stream_username}:{stream_password}@{ip}:{port}{successful_format.replace("{i}", str(channel_num))}'
                                 rtsp_urls.append(rtsp_url)
                             
                             if ENABLE_FEED_CAPTURE:
                                 log_message(LOG_FILE_PATH, f"[Utils]: Capturing feeds for {len(active_channels)} channel(s)...")
                                 for channel_num in active_channels:
-                                    rtsp_url = f'rtsp://{encoded_username}:{encoded_password}@{ip}:{port}{successful_format.replace("{i}", str(channel_num))}'
+                                    rtsp_url = f'rtsp://{stream_username}:{stream_password}@{ip}:{port}{successful_format.replace("{i}", str(channel_num))}'
                                     if capture_channel_feed(rtsp_url, username, password, ip, port, successful_format, channel_num, image_dir):
                                         log_message(LOG_FILE_PATH, f"[Utils]: Captured feed for channel {channel_num}")
                             
