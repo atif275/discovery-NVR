@@ -10,6 +10,8 @@ from utils.common import (
     BASE_BACKEND_URL, 
     LOG_FILE_PATH,
     NVR_PORTS,
+    PORT_SCAN_TIMEOUT_SEC,
+    PORT_SCAN_RETRIES,
     MAX_CHANNELS,
     DISCARD_FRAMES,
     RTSP_PROBE_WARMUP_READS,
@@ -570,14 +572,23 @@ def identify_ip_range():
 def scan_specific_ports(ip, ports):
     open_ports = []
     for port in ports:
-        try:
-            sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            sock.settimeout(0.5)
-            if sock.connect_ex((ip, port)) == 0:
-                open_ports.append(port)
-            sock.close()
-        except socket.error:
-            pass
+        port_open = False
+        for attempt in range(PORT_SCAN_RETRIES):
+            try:
+                sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                sock.settimeout(PORT_SCAN_TIMEOUT_SEC)
+                if sock.connect_ex((ip, port)) == 0:
+                    open_ports.append(port)
+                    port_open = True
+                    sock.close()
+                    break
+                sock.close()
+            except socket.error as e:
+                # Retry transient network/socket failures before marking closed.
+                if attempt == PORT_SCAN_RETRIES - 1:
+                    log_message(LOG_FILE_PATH, f"[Utils]: Port scan error on {ip}:{port} after {PORT_SCAN_RETRIES} attempts: {e}")
+        if not port_open:
+            continue
     if open_ports:
         log_message(LOG_FILE_PATH, f"[Utils]: Found open ports on {ip}: {open_ports}")
     return open_ports
