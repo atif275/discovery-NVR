@@ -2,6 +2,7 @@ import requests
 import subprocess
 import socket
 import time
+import re
 import scapy.all as scapy
 import cv2
 from pathlib import Path
@@ -12,6 +13,8 @@ from utils.common import (
     NVR_PORTS,
     PORT_SCAN_TIMEOUT_SEC,
     PORT_SCAN_RETRIES,
+    ENABLE_NMAP_FALLBACK,
+    NMAP_SCAN_TIMEOUT_SEC,
     MAX_CHANNELS,
     DISCARD_FRAMES,
     RTSP_PROBE_WARMUP_READS,
@@ -609,12 +612,52 @@ def scan_network_with_ports(ip_range):
         open_ports = scan_specific_ports(ip, NVR_PORTS)
         if open_ports:
             scan_results[ip] = open_ports
+
+    if not scan_results and answered_list and ENABLE_NMAP_FALLBACK:
+        log_message(LOG_FILE_PATH, "[Utils]: No open ports found via TCP connect scan. Running nmap fallback on active hosts...")
+        port_spec = ",".join(str(port) for port in NVR_PORTS)
+        for element in answered_list:
+            ip = element[1].psrc
+            nmap_ports = scan_ports_with_nmap(ip, port_spec)
+            if nmap_ports:
+                scan_results[ip] = nmap_ports
     
     if scan_results:
         log_message(LOG_FILE_PATH, f"[Utils]: Found {len(scan_results)} NVR device(s) with open ports")
     else:
         log_message(LOG_FILE_PATH, "[Utils]: No NVR devices found with open ports")
     return scan_results
+
+def scan_ports_with_nmap(ip, port_spec):
+    try:
+        cmd = ['nmap', '-n', '-Pn', '--open', '-p', port_spec, ip, '-oG', '-']
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=NMAP_SCAN_TIMEOUT_SEC)
+        if result.returncode not in (0, 1):
+            log_message(LOG_FILE_PATH, f"[Utils]: nmap scan failed for {ip} with exit code {result.returncode}")
+            return []
+
+        open_ports = []
+        for line in result.stdout.splitlines():
+            if not line.startswith("Host:") or "Ports:" not in line:
+                continue
+            ports_part = line.split("Ports:", 1)[1]
+            matches = re.findall(r'(\d+)/open/tcp', ports_part)
+            open_ports.extend(int(port) for port in matches)
+
+        if open_ports:
+            unique_ports = sorted(set(open_ports))
+            log_message(LOG_FILE_PATH, f"[Utils]: nmap fallback found open ports on {ip}: {unique_ports}")
+            return unique_ports
+        return []
+    except FileNotFoundError:
+        log_message(LOG_FILE_PATH, "[Utils]: nmap not installed; skipping nmap fallback")
+        return []
+    except subprocess.TimeoutExpired:
+        log_message(LOG_FILE_PATH, f"[Utils]: nmap scan timed out for {ip}")
+        return []
+    except Exception as e:
+        log_message(LOG_FILE_PATH, f"[Utils]: Unexpected nmap fallback error on {ip}: {e}")
+        return []
 
 
 def attempt_channel_discovery(ip, port, encoded_username, encoded_password, substream_format_list):
