@@ -237,7 +237,14 @@ def post_discovered_nvrs(discovered_nvrs_list):
                 log_message(LOG_FILE_PATH, f"[Utils]: Successfully posted NVR {nvr['ip_address']}:{nvr['port']} with status {nvr['nvr_status']}")
                 success_count += 1
             else:
-                log_message(LOG_FILE_PATH, f"[Utils]: Failed to post NVR {nvr['ip_address']}:{nvr['port']} - Status: {response.status_code}")
+                try:
+                    error_body = response.json()
+                except Exception:
+                    error_body = response.text
+                log_message(
+                    LOG_FILE_PATH,
+                    f"[Utils]: Failed to post NVR {nvr['ip_address']}:{nvr['port']} - Status: {response.status_code} - Response: {error_body}"
+                )
                 failed_count += 1
         
         except requests.exceptions.RequestException as e:
