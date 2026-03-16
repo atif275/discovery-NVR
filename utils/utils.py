@@ -12,6 +12,8 @@ from utils.common import (
     NVR_PORTS,
     MAX_CHANNELS,
     DISCARD_FRAMES,
+    RTSP_PROBE_WARMUP_READS,
+    RTSP_PROBE_MAX_READS,
     ENABLE_FEED_CAPTURE,
     DISCOVERY_STATUS_READY_TO_ONBOARD,
     DISCOVERY_STATUS_NVR_NOT_FOUND,
@@ -629,21 +631,32 @@ def test_rtsp_stream(rtsp_url):
     import os
     import warnings
     os.environ['OPENCV_LOG_LEVEL'] = 'SILENT'
+    # Prefer TCP transport to match ffprobe/feed scanner behavior on some NVRs.
+    os.environ['OPENCV_FFMPEG_CAPTURE_OPTIONS'] = 'rtsp_transport;tcp'
     
     # Suppress Python warnings
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         try:
             cap = cv2.VideoCapture(rtsp_url)
-            # Set timeouts for faster testing
-            cap.set(cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, 3000)
-            cap.set(cv2.CAP_PROP_READ_TIMEOUT_MSEC, 3000)
-            
-            if cap.isOpened():
-                # Try to read a frame to verify the stream is actually working
-                ret, frame = cap.read()
+            # Keep probe fast, but allow enough time for stream warm-up.
+            cap.set(cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, 5000)
+            cap.set(cv2.CAP_PROP_READ_TIMEOUT_MSEC, 5000)
+            cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+
+            if not cap.isOpened():
                 cap.release()
-                return ret and frame is not None
+                return False
+
+            # Some NVRs need a few reads before returning the first valid frame.
+            for attempt in range(RTSP_PROBE_MAX_READS):
+                ret, frame = cap.read()
+                if ret and frame is not None and getattr(frame, "size", 0) > 0:
+                    cap.release()
+                    return True
+                if attempt < RTSP_PROBE_WARMUP_READS:
+                    continue
+
             cap.release()
         except Exception:
             pass
