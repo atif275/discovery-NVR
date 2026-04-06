@@ -138,9 +138,12 @@ if status_code in [200, 201]:
             usernames = edge_device_data.get("nvr_usernames")
             passwords = edge_device_data.get("nvr_passwords")
             has_usernames = isinstance(usernames, list) and any(u is not None and str(u) != "" for u in usernames)
+            is_anonymous = isinstance(usernames, list) and any(str(u).strip() == "," for u in usernames if u is not None)
 
-            if has_usernames:
-                if not isinstance(passwords, list) or len(passwords) == 0:
+            if has_usernames or is_anonymous:
+                if is_anonymous:
+                    log_message(LOG_FILE_PATH, "Credentials received: comma sentinel -> proceeding in anonymous mode (no username/password)")
+                elif not isinstance(passwords, list) or len(passwords) == 0:
                     log_message(LOG_FILE_PATH, "Credentials received: usernames present, passwords empty/missing -> using blank password fallback ['']")
                 else:
                     log_message(LOG_FILE_PATH, f"Credentials received: usernames={usernames}, passwords={passwords}")
@@ -262,9 +265,12 @@ elif status_code == 404:
             usernames = edge_device_data.get("nvr_usernames")
             passwords = edge_device_data.get("nvr_passwords")
             has_usernames = isinstance(usernames, list) and any(u is not None and str(u) != "" for u in usernames)
+            is_anonymous = isinstance(usernames, list) and any(str(u).strip() == "," for u in usernames if u is not None)
 
-            if has_usernames:
-                if not isinstance(passwords, list) or len(passwords) == 0:
+            if has_usernames or is_anonymous:
+                if is_anonymous:
+                    log_message(LOG_FILE_PATH, "Credentials received: comma sentinel -> proceeding in anonymous mode (no username/password)")
+                elif not isinstance(passwords, list) or len(passwords) == 0:
                     log_message(LOG_FILE_PATH, "Credentials received: usernames present, passwords empty/missing -> using blank password fallback ['']")
                 else:
                     log_message(LOG_FILE_PATH, f"Credentials received: usernames={usernames}, passwords={passwords}")

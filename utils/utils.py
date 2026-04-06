@@ -32,8 +32,13 @@ from utils.common import (
 from utils.logger import log_message, rotate_log_files
 
 def normalize_credentials(nvr_usernames, nvr_passwords):
-    usernames = nvr_usernames if isinstance(nvr_usernames, list) else []
-    usernames = [u for u in usernames if u is not None and str(u) != ""]
+    raw = nvr_usernames if isinstance(nvr_usernames, list) else []
+
+    # Comma sentinel means anonymous access (no username/password)
+    if any(str(u).strip() == "," for u in raw if u is not None):
+        return [], [], True
+
+    usernames = [u for u in raw if u is not None and str(u) != ""]
 
     # Treat missing/empty password list as blank-password auth.
     if isinstance(nvr_passwords, list) and len(nvr_passwords) > 0:
@@ -41,7 +46,7 @@ def normalize_credentials(nvr_usernames, nvr_passwords):
     else:
         passwords = [""]
 
-    return usernames, passwords
+    return usernames, passwords, False
 
 def get_edge_device(edge_device_id):
     edge_device_data = None
@@ -286,11 +291,13 @@ def discover_nvrs(edge_device_id, nvr_usernames, nvr_passwords, substream_format
     log_message(LOG_FILE_PATH, "[Utils]: Starting NVR discovery...")
     
     try:
-        nvr_usernames, nvr_passwords = normalize_credentials(nvr_usernames, nvr_passwords)
-        if not nvr_usernames:
+        nvr_usernames, nvr_passwords, is_anonymous = normalize_credentials(nvr_usernames, nvr_passwords)
+        if not nvr_usernames and not is_anonymous:
             log_message(LOG_FILE_PATH, "[Utils]: No valid NVR usernames provided")
             return (DISCOVERY_STATUS_NVR_AUTHENTICATION_FAILURE, [])
-        if nvr_passwords == [""]:
+        if is_anonymous:
+            log_message(LOG_FILE_PATH, "[Utils]: Anonymous mode - will attempt discovery without credentials")
+        elif nvr_passwords == [""]:
             log_message(LOG_FILE_PATH, "[Utils]: Password list missing/empty. Using blank password fallback ['']")
 
         discovered_nvrs_list = []
@@ -319,107 +326,151 @@ def discover_nvrs(edge_device_id, nvr_usernames, nvr_passwords, substream_format
         for ip, ports in scan_results.items():
             for port in ports:
                 total_nvrs_found += 1
-                credentials_found = False
-                nvr_status = NVR_STATUS_OFFLINE
-                
-                for username in nvr_usernames:
-                    if credentials_found:
-                        break
-                    
-                    for password in nvr_passwords:
-                        raw_username = username
-                        raw_password = password
-                        encoded_username = quote(username, safe='')
-                        encoded_password = quote(password, safe='')
-                        
-                        auth_mode_used = None
 
-                        log_message(
-                            LOG_FILE_PATH,
-                            f"[Utils]: Trying RAW credentials on {ip}:{port} with {raw_username}:{raw_password}"
-                        )
-                        active_channels, successful_format = attempt_channel_discovery(
-                            ip, port, raw_username, raw_password, substream_format_list
-                        )
-                        if active_channels and successful_format:
-                            auth_mode_used = "RAW"
-                        else:
-                            if encoded_username != raw_username or encoded_password != raw_password:
-                                log_message(
-                                    LOG_FILE_PATH,
-                                    f"[Utils]: RAW credentials failed on {ip}:{port}. Trying ENCODED fallback {encoded_username}:{encoded_password}"
-                                )
-                                active_channels, successful_format = attempt_channel_discovery(
-                                    ip, port, encoded_username, encoded_password, substream_format_list
-                                )
-                                if active_channels and successful_format:
-                                    auth_mode_used = "ENCODED"
-                                else:
-                                    log_message(
-                                        LOG_FILE_PATH,
-                                        f"[Utils]: ENCODED fallback also failed on {ip}:{port} for {username}:{password}"
-                                    )
-                            else:
-                                log_message(
-                                    LOG_FILE_PATH,
-                                    f"[Utils]: RAW credentials failed on {ip}:{port}. Skipping ENCODED fallback because credentials are unchanged after encoding"
-                                )
-                        
-                        if active_channels and successful_format:
-                            stream_username = raw_username if auth_mode_used == "RAW" else encoded_username
-                            stream_password = raw_password if auth_mode_used == "RAW" else encoded_password
+                if is_anonymous:
+                    # Anonymous mode: try without credentials
+                    log_message(LOG_FILE_PATH, f"[Utils]: Trying anonymous access on {ip}:{port}")
+                    active_channels, successful_format = attempt_channel_discovery(
+                        ip, port, "", "", substream_format_list
+                    )
+                    if active_channels and successful_format:
+                        log_message(LOG_FILE_PATH, f"[Utils]: Anonymous access SUCCESS - Found {len(active_channels)} channels on {ip}:{port}")
+                        rtsp_urls = [
+                            f'rtsp://{ip}:{port}{successful_format.replace("{i}", str(ch))}'
+                            for ch in active_channels
+                        ]
+                        if ENABLE_FEED_CAPTURE:
+                            log_message(LOG_FILE_PATH, f"[Utils]: Capturing feeds for {len(active_channels)} channel(s)...")
+                            for channel_num in active_channels:
+                                rtsp_url = f'rtsp://{ip}:{port}{successful_format.replace("{i}", str(channel_num))}'
+                                if capture_channel_feed(rtsp_url, "", "", ip, port, successful_format, channel_num, image_dir):
+                                    log_message(LOG_FILE_PATH, f"[Utils]: Captured feed for channel {channel_num}")
+                        discovered_nvrs_list.append({
+                            'edge_device_id': edge_device_id,
+                            'username': None,
+                            'password': None,
+                            'ip_address': ip,
+                            'port': port,
+                            'channels': active_channels,
+                            'substream_format': successful_format,
+                            'rtsp_urls': rtsp_urls,
+                            'nvr_status': NVR_STATUS_ONLINE
+                        })
+                    else:
+                        log_message(LOG_FILE_PATH, f"[Utils]: Anonymous access failed for {ip}:{port} - no accessible feeds")
+                        discovered_nvrs_list.append({
+                            'edge_device_id': edge_device_id,
+                            'username': None,
+                            'password': None,
+                            'ip_address': ip,
+                            'port': port,
+                            'channels': 0,
+                            'substream_format': None,
+                            'rtsp_urls': [],
+                            'nvr_status': NVR_STATUS_NO_FEED
+                        })
+                else:
+                    credentials_found = False
+                    nvr_status = NVR_STATUS_OFFLINE
+
+                    for username in nvr_usernames:
+                        if credentials_found:
+                            break
+
+                        for password in nvr_passwords:
+                            raw_username = username
+                            raw_password = password
+                            encoded_username = quote(username, safe='')
+                            encoded_password = quote(password, safe='')
+
+                            auth_mode_used = None
 
                             log_message(
                                 LOG_FILE_PATH,
-                                f"[Utils]: SUCCESS with {auth_mode_used} credentials - Found {len(active_channels)} channels on {ip}:{port}"
+                                f"[Utils]: Trying RAW credentials on {ip}:{port} with {raw_username}:{raw_password}"
                             )
-                            credentials_found = True
-                            nvr_status = NVR_STATUS_ONLINE
-                            
-                            rtsp_urls = []
-                            for channel_num in active_channels:
-                                rtsp_url = f'rtsp://{stream_username}:{stream_password}@{ip}:{port}{successful_format.replace("{i}", str(channel_num))}'
-                                rtsp_urls.append(rtsp_url)
-                            
-                            if ENABLE_FEED_CAPTURE:
-                                log_message(LOG_FILE_PATH, f"[Utils]: Capturing feeds for {len(active_channels)} channel(s)...")
+                            active_channels, successful_format = attempt_channel_discovery(
+                                ip, port, raw_username, raw_password, substream_format_list
+                            )
+                            if active_channels and successful_format:
+                                auth_mode_used = "RAW"
+                            else:
+                                if encoded_username != raw_username or encoded_password != raw_password:
+                                    log_message(
+                                        LOG_FILE_PATH,
+                                        f"[Utils]: RAW credentials failed on {ip}:{port}. Trying ENCODED fallback {encoded_username}:{encoded_password}"
+                                    )
+                                    active_channels, successful_format = attempt_channel_discovery(
+                                        ip, port, encoded_username, encoded_password, substream_format_list
+                                    )
+                                    if active_channels and successful_format:
+                                        auth_mode_used = "ENCODED"
+                                    else:
+                                        log_message(
+                                            LOG_FILE_PATH,
+                                            f"[Utils]: ENCODED fallback also failed on {ip}:{port} for {username}:{password}"
+                                        )
+                                else:
+                                    log_message(
+                                        LOG_FILE_PATH,
+                                        f"[Utils]: RAW credentials failed on {ip}:{port}. Skipping ENCODED fallback because credentials are unchanged after encoding"
+                                    )
+
+                            if active_channels and successful_format:
+                                stream_username = raw_username if auth_mode_used == "RAW" else encoded_username
+                                stream_password = raw_password if auth_mode_used == "RAW" else encoded_password
+
+                                log_message(
+                                    LOG_FILE_PATH,
+                                    f"[Utils]: SUCCESS with {auth_mode_used} credentials - Found {len(active_channels)} channels on {ip}:{port}"
+                                )
+                                credentials_found = True
+                                nvr_status = NVR_STATUS_ONLINE
+
+                                rtsp_urls = []
                                 for channel_num in active_channels:
                                     rtsp_url = f'rtsp://{stream_username}:{stream_password}@{ip}:{port}{successful_format.replace("{i}", str(channel_num))}'
-                                    if capture_channel_feed(rtsp_url, username, password, ip, port, successful_format, channel_num, image_dir):
-                                        log_message(LOG_FILE_PATH, f"[Utils]: Captured feed for channel {channel_num}")
-                            
-                            discovered_nvrs_list.append({
-                                'edge_device_id': edge_device_id,
-                                'username': username,
-                                'password': password,
-                                'ip_address': ip,
-                                'port': port,
-                                'channels': active_channels,
-                                'substream_format': successful_format,
-                                'rtsp_urls': rtsp_urls,
-                                'nvr_status': nvr_status
-                            })
-                            
-                            break
-                        elif active_channels == [] and successful_format is None:
-                            continue
-                
-                if not credentials_found:
-                    log_message(LOG_FILE_PATH, f"[Utils]: No valid credentials found for {ip}:{port}")
-                    auth_failed_count += 1
-                    nvr_status = NVR_STATUS_NVR_AUTHENTICATION_FAILURE
-                    
-                    discovered_nvrs_list.append({
-                        'edge_device_id': edge_device_id,
-                        'username': None,
-                        'password': None,
-                        'ip_address': ip,
-                        'port': port,
-                        'channels': 0,
-                        'substream_format': None,
-                        'rtsp_urls': [],
-                        'nvr_status': nvr_status
-                    })
+                                    rtsp_urls.append(rtsp_url)
+
+                                if ENABLE_FEED_CAPTURE:
+                                    log_message(LOG_FILE_PATH, f"[Utils]: Capturing feeds for {len(active_channels)} channel(s)...")
+                                    for channel_num in active_channels:
+                                        rtsp_url = f'rtsp://{stream_username}:{stream_password}@{ip}:{port}{successful_format.replace("{i}", str(channel_num))}'
+                                        if capture_channel_feed(rtsp_url, username, password, ip, port, successful_format, channel_num, image_dir):
+                                            log_message(LOG_FILE_PATH, f"[Utils]: Captured feed for channel {channel_num}")
+
+                                discovered_nvrs_list.append({
+                                    'edge_device_id': edge_device_id,
+                                    'username': username,
+                                    'password': password,
+                                    'ip_address': ip,
+                                    'port': port,
+                                    'channels': active_channels,
+                                    'substream_format': successful_format,
+                                    'rtsp_urls': rtsp_urls,
+                                    'nvr_status': nvr_status
+                                })
+
+                                break
+                            elif active_channels == [] and successful_format is None:
+                                continue
+
+                    if not credentials_found:
+                        log_message(LOG_FILE_PATH, f"[Utils]: No valid credentials found for {ip}:{port}")
+                        auth_failed_count += 1
+                        nvr_status = NVR_STATUS_NVR_AUTHENTICATION_FAILURE
+
+                        discovered_nvrs_list.append({
+                            'edge_device_id': edge_device_id,
+                            'username': None,
+                            'password': None,
+                            'ip_address': ip,
+                            'port': port,
+                            'channels': 0,
+                            'substream_format': None,
+                            'rtsp_urls': [],
+                            'nvr_status': nvr_status
+                        })
         
         if len(discovered_nvrs_list) == 0:
             log_message(LOG_FILE_PATH, "[Utils]: Discovery complete - No NVRs found")
@@ -673,7 +724,10 @@ def attempt_channel_discovery(ip, port, encoded_username, encoded_password, subs
         active_channels = []
         
         for i in range(1, MAX_CHANNELS + 1):
-            rtsp_url = f'rtsp://{encoded_username}:{encoded_password}@{ip}:{port}{substream.replace("{i}", str(i))}'
+            if encoded_username or encoded_password:
+                rtsp_url = f'rtsp://{encoded_username}:{encoded_password}@{ip}:{port}{substream.replace("{i}", str(i))}'
+            else:
+                rtsp_url = f'rtsp://{ip}:{port}{substream.replace("{i}", str(i))}'
             if test_rtsp_stream(rtsp_url):
                 log_message(LOG_FILE_PATH, f"[Utils]: Channel {i} is active")
                 active_channels.append(i)
