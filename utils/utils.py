@@ -716,26 +716,35 @@ def scan_ports_with_nmap(ip, port_spec):
         return []
 
 
+ZERO_PADDED_FORMATS = {'/Preview_{i}_main', '/Preview_{i}_sub', '/live{i}_low', '/live{i}_rec'}
+
 def attempt_channel_discovery(ip, port, encoded_username, encoded_password, substream_format_list):
     log_message(LOG_FILE_PATH, f"[Utils]: Discovering channels on {ip}:{port}...")
-    
+
     for substream in substream_format_list:
         log_message(LOG_FILE_PATH, f"[Utils]: Testing substream format: {substream}")
         active_channels = []
-        
-        for i in range(1, MAX_CHANNELS + 1):
+
+        # /Preview_{i}_main and /Preview_{i}_sub use zero-padded two-digit channel
+        # indices starting from 00 (e.g. 00, 01, ..., 09, 10, ...)
+        if substream in ZERO_PADDED_FORMATS:
+            channel_ids = [f"{i:02d}" for i in range(0, MAX_CHANNELS)]
+        else:
+            channel_ids = [str(i) for i in range(1, MAX_CHANNELS + 1)]
+
+        for ch in channel_ids:
             if encoded_username or encoded_password:
-                rtsp_url = f'rtsp://{encoded_username}:{encoded_password}@{ip}:{port}{substream.replace("{i}", str(i))}'
+                rtsp_url = f'rtsp://{encoded_username}:{encoded_password}@{ip}:{port}{substream.replace("{i}", ch)}'
             else:
-                rtsp_url = f'rtsp://{ip}:{port}{substream.replace("{i}", str(i))}'
+                rtsp_url = f'rtsp://{ip}:{port}{substream.replace("{i}", ch)}'
             if test_rtsp_stream(rtsp_url):
-                log_message(LOG_FILE_PATH, f"[Utils]: Channel {i} is active")
-                active_channels.append(i)
-        
+                log_message(LOG_FILE_PATH, f"[Utils]: Channel {ch} is active")
+                active_channels.append(ch)
+
         if active_channels:
             log_message(LOG_FILE_PATH, f"[Utils]: Found {len(active_channels)} active channel(s) with format: {substream}")
             return active_channels, substream
-    
+
     log_message(LOG_FILE_PATH, f"[Utils]: No active channels found on {ip}:{port}")
     return [], None
 
