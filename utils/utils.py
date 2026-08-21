@@ -155,7 +155,7 @@ def discover_nvrs(nvr_username, nvr_password):
                     for index in range(len(active_channels)):
                         channel_id = active_channels[index]
                         rtsp_url = rtsp_urls[index]
-                        if capture_channel_feed(rtsp_url, nvr_username, nvr_password, ip, port, successful_format, channel_id, image_dir):
+                        if capture_channel_feed(rtsp_url, ip, port, channel_id, "low", image_dir):
                             log_message(LOG_FILE_PATH, f"[Utils]: Captured feed for channel {channel_id}")
 
                 discovered_nvrs_list.append({
@@ -392,7 +392,7 @@ def test_rtsp_stream(rtsp_url):
             pass
     return False
 
-def capture_channel_feed(rtsp_url, username, password, ip, port, substream_format, channel_num, image_dir):
+def capture_channel_feed(rtsp_url, ip, port, channel_num, resolution, image_dir):
 
     import os
     import warnings
@@ -402,10 +402,8 @@ def capture_channel_feed(rtsp_url, username, password, ip, port, substream_forma
     subdir = image_dir / f"{ip}-{port}"
     subdir.mkdir(parents=True, exist_ok=True)
     
-    # Build filename: username_password_ip_port_substream_format_with_channel.jpg
-    # Convert substream format with channel to filename-safe format
-    path_part = substream_format.replace("{i}", str(channel_num)).lstrip('/').replace('/', '_')
-    filename = f"{username}_{password}_{ip}_{port}_{path_part}.jpg"
+    # Build filename: {channel_number}-{resolution}.jpg
+    filename = f"{channel_num}-{resolution}.jpg"
     output_path = subdir / filename
     
     with warnings.catch_warnings():
