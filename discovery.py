@@ -31,7 +31,7 @@ def main():
 
     log_message(LOG_FILE_PATH, f"Discovery completed with status: {discovery_status}")
     log_message(LOG_FILE_PATH, f"Found {len(discovered_nvrs)} NVR(s)")
-
+    log_message(LOG_FILE_PATH, f"Discovered NVR List: {discovered_nvrs}")
     if len(discovered_nvrs) == 0:
         log_message(LOG_FILE_PATH, f"Initial discovery failed with status: {discovery_status}. Keeping the service idle...")
         while True: # reason to add an idel loop so that we can query the status of the service and if we need to reinitate the discovery we can do that from external source
