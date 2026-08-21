@@ -5,6 +5,7 @@ results.txt
 image/
 __pycache__/
 */__pycache__/
+.DS_Store
 logs/
 image/
 images/

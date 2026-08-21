@@ -1,4 +1,3 @@
-import requests
 import subprocess
 import socket
 import time
@@ -7,10 +6,11 @@ import scapy.all as scapy
 import cv2
 from pathlib import Path
 from urllib.parse import quote
+import utils.common as common
 from utils.common import (
-    BASE_BACKEND_URL, 
     LOG_FILE_PATH,
     NVR_PORTS,
+    FORMATS,
     PORT_SCAN_TIMEOUT_SEC,
     PORT_SCAN_RETRIES,
     ENABLE_NMAP_FALLBACK,
@@ -21,598 +21,248 @@ from utils.common import (
     DISCOVERY_STATUS_READY_TO_ONBOARD,
     DISCOVERY_STATUS_NVR_NOT_FOUND,
     DISCOVERY_STATUS_NVR_AUTHENTICATION_FAILURE,
-    DISCOVERY_STATUS_NO_FEED,
-    DISCOVERY_STATUS_DISCOVERING,
     NVR_STATUS_ONLINE,
     NVR_STATUS_OFFLINE,
-    NVR_STATUS_NVR_AUTHENTICATION_FAILURE,
     NVR_STATUS_NO_FEED,
     HEARTBEAT_INTERVAL_SECONDS
 )
 from utils.logger import log_message, rotate_log_files
 
-def normalize_credentials(nvr_usernames, nvr_passwords):
-    raw = nvr_usernames if isinstance(nvr_usernames, list) else []
-
-    # Comma sentinel means anonymous access (no username/password)
-    if any(str(u).strip() == "," for u in raw if u is not None):
-        return [], [], True
-
-    usernames = [u for u in raw if u is not None and str(u) != ""]
-
-    # Treat missing/empty password list as blank-password auth.
-    if isinstance(nvr_passwords, list) and len(nvr_passwords) > 0:
-        passwords = [p if p is not None else "" for p in nvr_passwords]
-    else:
-        passwords = [""]
-
-    return usernames, passwords, False
-
-def get_edge_device(edge_device_id):
-    edge_device_data = None
-    discovered_nvrs = []
-    
-    url = f"https://{BASE_BACKEND_URL}/edge-devices/{edge_device_id}"
-    log_message(LOG_FILE_PATH, f"[Utils]: GET request to: {url}")
-    
-    try:
-        response = requests.get(url)
-        log_message(LOG_FILE_PATH, f"[Utils]: GET response status: {response.status_code}")
-        
-        if response.status_code in [200, 201]:
-            data = response.json()["data"]
-            log_message(LOG_FILE_PATH, f"[Utils]: Response data GET edge-devices: {response.json()}")
-            edge_device_data = {
-                "edge_device_id": data["edge_device_id"],
-                "tailscale_ip": data["tailscale_ip"],
-                "tailscale_machine_name": data["tailscale_machine_name"],
-                "tailscale_user": data["tailscale_user"],
-                "device_status": data["device_status"],
-                "discovery_status": data["discovery_status"],
-                "heartbeat": data["heartbeat"],
-                "nvr_usernames": data.get("nvr_usernames"),
-                "nvr_passwords": data.get("nvr_passwords")
-            }
-            
-            for nvr in data.get("discovered_nvrs", []):
-                discovered_nvrs.append({
-                    "discovered_nvr_id": nvr["discovered_nvr_id"],
-                    "edge_device_id": nvr["edge_device_id"],
-                    "ip_address": nvr["ip_address"],
-                    "port": nvr["port"],
-                    "username": nvr["username"],
-                    "password": nvr["password"],
-                    "channels": nvr["channels"],
-                    "substream_format": nvr["substream_format"],
-                    "rtsp_urls": nvr["rtsp_urls"],
-                    "last_seen_at": nvr["last_seen_at"],
-                    "nvr_status": nvr["nvr_status"],
-                    "created_at": nvr["created_at"],
-                    "updated_at": nvr["updated_at"],
-                    "deleted_at": nvr.get("deleted_at")
-                })
-        
-        return response.status_code, edge_device_data, discovered_nvrs
-    
-    except requests.exceptions.RequestException as e:
-        log_message(LOG_FILE_PATH, f"[Utils]: Network error in get_edge_device: {e}")
-        return 500, None, []
-    except Exception as e:
-        log_message(LOG_FILE_PATH, f"[Utils]: Unexpected error in get_edge_device: {e}")
-        return 500, None, []
-
-def post_edge_device(edge_device_id, tailscale_ip, tailscale_machine_name, tailscale_user, device_status, discovery_status):
-    edge_device_data = None
-    
-    payload = {
-        "edge_device_id": edge_device_id,
-        "tailscale_ip": tailscale_ip,
-        "tailscale_machine_name": tailscale_machine_name,
-        "tailscale_user": tailscale_user,
-        "device_status": device_status,
-        "discovery_status": discovery_status
-    }
-    
-    try:
-        response = requests.post(f"https://{BASE_BACKEND_URL}/edge-devices/", json=payload)
-        
-        if response.status_code == 201:
-            data = response.json()["data"]
-            log_message(LOG_FILE_PATH, f"[Utils]: Response data POST edge-devices: {response.json()}")
-            edge_device_data = {
-                "edge_device_id": data["edge_device_id"],
-                "tailscale_ip": data["tailscale_ip"],
-                "tailscale_machine_name": data["tailscale_machine_name"],
-                "tailscale_user": data["tailscale_user"],
-                "device_status": data["device_status"],
-                "discovery_status": data["discovery_status"],
-                "heartbeat": data["heartbeat"]
-            }
-        
-        return response.status_code, edge_device_data
-    
-    except requests.exceptions.RequestException as e:
-        log_message(LOG_FILE_PATH, f"[Utils]: Network error in post_edge_device: {e}")
-        return 500, None
-    except Exception as e:
-        log_message(LOG_FILE_PATH, f"[Utils]: Unexpected error in post_edge_device: {e}")
-        return 500, None
-
-def update_device_status(edge_device_id, device_status):
-    payload = {
-        "device_status": device_status
-    }
-    
-    try:
-        response = requests.patch(f"https://{BASE_BACKEND_URL}/edge-devices/{edge_device_id}", json=payload)
-        
-        if response.status_code == 200:
-            log_message(LOG_FILE_PATH, f"[Utils]: Device status updated to {device_status}")
-            return response.status_code
-        else:
-            log_message(LOG_FILE_PATH, f"[Utils]: Failed to update device status: {response.status_code}")
-            return response.status_code
-    
-    except requests.exceptions.RequestException as e:
-        log_message(LOG_FILE_PATH, f"[Utils]: Network error in update_device_status: {e}")
-        return 500
-    except Exception as e:
-        log_message(LOG_FILE_PATH, f"[Utils]: Unexpected error in update_device_status: {e}")
-        return 500
-
-def update_discovery_status(edge_device_id, discovery_status):
-    payload = {
-        "discovery_status": discovery_status
-    }
-    
-    try:
-        response = requests.patch(f"https://{BASE_BACKEND_URL}/edge-devices/{edge_device_id}", json=payload)
-        
-        if response.status_code == 200:
-            log_message(LOG_FILE_PATH, f"[Utils]: Discovery status updated to {discovery_status}")
-            return response.status_code
-        else:
-            log_message(LOG_FILE_PATH, f"[Utils]: Failed to update discovery status: {response.status_code}")
-            return response.status_code
-    
-    except requests.exceptions.RequestException as e:
-        log_message(LOG_FILE_PATH, f"[Utils]: Network error in update_discovery_status: {e}")
-        return 500
-    except Exception as e:
-        log_message(LOG_FILE_PATH, f"[Utils]: Unexpected error in update_discovery_status: {e}")
-        return 500
-
-def get_nvr_models():
-    nvr_models_data = []
-    substream_format_list = []
-    
-    try:
-        response = requests.get(f"https://{BASE_BACKEND_URL}/nvr-models/?limit=100")
-        
-        if response.status_code == 200:
-            data = response.json()["data"]
-            log_message(LOG_FILE_PATH, f"[Utils]: Fetched {len(data)} NVR models")
-            
-            substream_formats_set = set()
-            
-            for model in data:
-                nvr_models_data.append({
-                    "nvr_model_id": model["nvr_model_id"],
-                    "name": model["name"],
-                    "description": model.get("description"),
-                    "url_format": model["url_format"],
-                    "substream_format": model["substream_format"]
-                })
-                substream_formats_set.add(model["substream_format"])
-            
-            substream_format_list = list(substream_formats_set)
-        
-        return response.status_code, nvr_models_data, substream_format_list
-    
-    except requests.exceptions.RequestException as e:
-        log_message(LOG_FILE_PATH, f"[Utils]: Network error in get_nvr_models: {e}")
-        return 500, [], []
-    except Exception as e:
-        log_message(LOG_FILE_PATH, f"[Utils]: Unexpected error in get_nvr_models: {e}")
-        return 500, [], []
-
-def post_discovered_nvrs(discovered_nvrs_list):
-    success_count = 0
-    failed_count = 0
-    
-    for nvr in discovered_nvrs_list:
-        payload = {
-            "edge_device_id": nvr["edge_device_id"],
-            "ip_address": nvr["ip_address"],
-            "port": nvr["port"],
-            "username": nvr["username"],
-            "password": nvr["password"],
-            "channels": len(nvr["channels"]) if isinstance(nvr["channels"], list) else nvr["channels"],
-            "substream_format": nvr["substream_format"],
-            "rtsp_urls": nvr["rtsp_urls"],
-            "nvr_status": nvr["nvr_status"]
-        }
-        
-        try:
-            response = requests.post(f"https://{BASE_BACKEND_URL}/edge-discovered-nvrs/", json=payload)
-            
-            if response.status_code == 201:
-                log_message(LOG_FILE_PATH, f"[Utils]: Successfully posted NVR {nvr['ip_address']}:{nvr['port']} with status {nvr['nvr_status']}")
-                success_count += 1
-            else:
-                try:
-                    error_body = response.json()
-                except Exception:
-                    error_body = response.text
-                log_message(
-                    LOG_FILE_PATH,
-                    f"[Utils]: Failed to post NVR {nvr['ip_address']}:{nvr['port']} - Status: {response.status_code} - Response: {error_body}"
-                )
-                failed_count += 1
-        
-        except requests.exceptions.RequestException as e:
-            log_message(LOG_FILE_PATH, f"[Utils]: Network error posting NVR {nvr['ip_address']}:{nvr['port']}: {e}")
-            failed_count += 1
-        except Exception as e:
-            log_message(LOG_FILE_PATH, f"[Utils]: Unexpected error posting NVR {nvr['ip_address']}:{nvr['port']}: {e}")
-            failed_count += 1
-    
-    log_message(LOG_FILE_PATH, f"[Utils]: Posted {success_count} NVR(s) successfully, {failed_count} failed")
-    return success_count, failed_count
-
-def verify_nvr_feed(nvr):
-    log_message(LOG_FILE_PATH, f"[Utils]: Verifying NVR {nvr['ip_address']}:{nvr['port']}...")
-    
-    rtsp_urls = nvr.get('rtsp_urls', [])
-    if not rtsp_urls or len(rtsp_urls) == 0:
-        log_message(LOG_FILE_PATH, f"[Utils]: No RTSP URLs found for {nvr['ip_address']}:{nvr['port']}")
-        return NVR_STATUS_NO_FEED
-    
-    test_limit = min(3, len(rtsp_urls))
-    successful_tests = 0
-    
-    for i in range(test_limit):
-        rtsp_url = rtsp_urls[i]
-        if test_rtsp_stream(rtsp_url):
-            successful_tests += 1
-            log_message(LOG_FILE_PATH, f"[Utils]: Stream {i+1} verified for {nvr['ip_address']}:{nvr['port']}")
-    
-    if successful_tests >= 2 or (test_limit < 2 and successful_tests >= 1):
-        log_message(LOG_FILE_PATH, f"[Utils]: NVR {nvr['ip_address']}:{nvr['port']} is ONLINE ({successful_tests}/{test_limit} streams verified)")
-        return NVR_STATUS_ONLINE
-    elif successful_tests == 0:
-        log_message(LOG_FILE_PATH, f"[Utils]: NVR {nvr['ip_address']}:{nvr['port']} has NO_FEED (0/{test_limit} streams verified)")
-        return NVR_STATUS_NO_FEED
-    else:
-        log_message(LOG_FILE_PATH, f"[Utils]: NVR {nvr['ip_address']}:{nvr['port']} is OFFLINE ({successful_tests}/{test_limit} streams verified)")
-        return NVR_STATUS_OFFLINE
-
-def discover_nvrs(edge_device_id, nvr_usernames, nvr_passwords, substream_format_list):
+def discover_nvrs(nvr_username, nvr_password):
+    common.discovery_service_status = common.DISCOVERY_STATUS_DISCOVERING
     log_message(LOG_FILE_PATH, "[Utils]: Starting NVR discovery...")
-    
-    try:
-        nvr_usernames, nvr_passwords, is_anonymous = normalize_credentials(nvr_usernames, nvr_passwords)
-        if not nvr_usernames and not is_anonymous:
-            log_message(LOG_FILE_PATH, "[Utils]: No valid NVR usernames provided")
-            return (DISCOVERY_STATUS_NVR_AUTHENTICATION_FAILURE, [])
-        if is_anonymous:
-            log_message(LOG_FILE_PATH, "[Utils]: Anonymous mode - will attempt discovery without credentials")
-        elif nvr_passwords == [""]:
-            log_message(LOG_FILE_PATH, "[Utils]: Password list missing/empty. Using blank password fallback ['']")
 
+    try:
         discovered_nvrs_list = []
-        devices_with_open_ports = []
-        auth_failed_count = 0
-        total_nvrs_found = 0
-        
+
         if ENABLE_FEED_CAPTURE:
             image_dir = Path("./image")
             image_dir.mkdir(exist_ok=True)
             log_message(LOG_FILE_PATH, "[Utils]: Feed capture enabled, image directory created")
-        
+
         ip_range = identify_ip_range()
         if not ip_range:
+            common.discovery_service_status = common.DISCOVERY_STATUS_NVR_NOT_FOUND
             log_message(LOG_FILE_PATH, "[Utils]: Failed to identify IP range")
             return (DISCOVERY_STATUS_NVR_NOT_FOUND, [])
-        
+
         scan_results = scan_network_with_ports(ip_range)
         if not scan_results:
+            common.discovery_service_status = common.DISCOVERY_STATUS_NVR_NOT_FOUND
             log_message(LOG_FILE_PATH, "[Utils]: No devices found with open NVR ports")
             return (DISCOVERY_STATUS_NVR_NOT_FOUND, [])
-        
-        devices_with_open_ports = list(scan_results.keys())
-        log_message(LOG_FILE_PATH, f"[Utils]: Found {len(devices_with_open_ports)} device(s) with open ports")
-        
+
+        log_message(LOG_FILE_PATH, f"[Utils]: Found {len(scan_results)} device(s) with open ports")
+
         for ip, ports in scan_results.items():
             for port in ports:
-                total_nvrs_found += 1
+                active_channels = []
+                successful_format = None
+                auth_mode_used = None
+                stream_username = nvr_username
+                stream_password = nvr_password
 
-                if is_anonymous:
-                    # Anonymous mode: try without credentials
-                    log_message(LOG_FILE_PATH, f"[Utils]: Trying anonymous access on {ip}:{port}")
-                    active_channels, successful_format = attempt_channel_discovery(
-                        ip, port, "", "", substream_format_list
-                    )
-                    if active_channels and successful_format:
-                        log_message(LOG_FILE_PATH, f"[Utils]: Anonymous access SUCCESS - Found {len(active_channels)} channels on {ip}:{port}")
-                        rtsp_urls = [
-                            f'rtsp://{ip}:{port}{successful_format.replace("{i}", str(ch))}'
-                            for ch in active_channels
-                        ]
-                        if ENABLE_FEED_CAPTURE:
-                            log_message(LOG_FILE_PATH, f"[Utils]: Capturing feeds for {len(active_channels)} channel(s)...")
-                            for channel_num in active_channels:
-                                rtsp_url = f'rtsp://{ip}:{port}{successful_format.replace("{i}", str(channel_num))}'
-                                if capture_channel_feed(rtsp_url, "", "", ip, port, successful_format, channel_num, image_dir):
-                                    log_message(LOG_FILE_PATH, f"[Utils]: Captured feed for channel {channel_num}")
-                        discovered_nvrs_list.append({
-                            'edge_device_id': edge_device_id,
-                            'username': None,
-                            'password': None,
-                            'ip_address': ip,
-                            'port': port,
-                            'channels': active_channels,
-                            'substream_format': successful_format,
-                            'rtsp_urls': rtsp_urls,
-                            'nvr_status': NVR_STATUS_ONLINE
-                        })
+                raw_username = nvr_username
+                raw_password = nvr_password
+                encoded_username = quote(nvr_username, safe="")
+                encoded_password = quote(nvr_password, safe="")
+
+                log_message(LOG_FILE_PATH, f"[Utils]: Trying RAW credentials on {ip}:{port} with {raw_username}:{raw_password}")
+
+                for format_data in FORMATS:
+                    format_name = format_data[0]
+                    low_res_format = format_data[2]
+                    zero_padded = format_data[3]
+                    log_message(LOG_FILE_PATH, f"[Utils]: Testing {format_name} low-resolution format on {ip}:{port}")
+                    current_format_channels = []
+
+                    if zero_padded:
+                        first_channel = 0
+                        last_channel = MAX_CHANNELS - 1
                     else:
-                        log_message(LOG_FILE_PATH, f"[Utils]: Anonymous access failed for {ip}:{port} - no accessible feeds")
-                        discovered_nvrs_list.append({
-                            'edge_device_id': edge_device_id,
-                            'username': None,
-                            'password': None,
-                            'ip_address': ip,
-                            'port': port,
-                            'channels': 0,
-                            'substream_format': None,
-                            'rtsp_urls': [],
-                            'nvr_status': NVR_STATUS_NO_FEED
-                        })
-                else:
-                    credentials_found = False
-                    nvr_status = NVR_STATUS_OFFLINE
+                        first_channel = 1
+                        last_channel = MAX_CHANNELS
 
-                    for username in nvr_usernames:
-                        if credentials_found:
+                    for channel_number in range(first_channel, last_channel + 1):
+                        if zero_padded and channel_number <= 9:
+                            channel_id = f"0{channel_number}"
+                        else:
+                            channel_id = str(channel_number)
+
+                        rtsp_url = f'rtsp://{raw_username}:{raw_password}@{ip}:{port}{low_res_format.replace("{i}", channel_id)}'
+                        if test_rtsp_stream(rtsp_url):
+                            current_format_channels.append(channel_id)
+
+                    if len(current_format_channels) > 0:
+                        active_channels = current_format_channels
+                        successful_format = low_res_format
+                        auth_mode_used = "RAW"
+                        break
+
+                if len(active_channels) == 0:
+                    log_message(LOG_FILE_PATH, f"[Utils]: RAW credentials failed on {ip}:{port}")
+
+                if len(active_channels) == 0 and (encoded_username != raw_username or encoded_password != raw_password):
+                    log_message(LOG_FILE_PATH, f"[Utils]: Trying ENCODED credentials on {ip}:{port} with {encoded_username}:{encoded_password}")
+
+                    for format_data in FORMATS:
+                        format_name = format_data[0]
+                        low_res_format = format_data[2]
+                        zero_padded = format_data[3]
+                        log_message(LOG_FILE_PATH, f"[Utils]: Testing {format_name} low-resolution format on {ip}:{port}")
+                        current_format_channels = []
+
+                        if zero_padded:
+                            first_channel = 0
+                            last_channel = MAX_CHANNELS - 1
+                        else:
+                            first_channel = 1
+                            last_channel = MAX_CHANNELS
+
+                        for channel_number in range(first_channel, last_channel + 1):
+                            if zero_padded and channel_number <= 9:
+                                channel_id = f"0{channel_number}"
+                            else:
+                                channel_id = str(channel_number)
+
+                            rtsp_url = f'rtsp://{encoded_username}:{encoded_password}@{ip}:{port}{low_res_format.replace("{i}", channel_id)}'
+                            if test_rtsp_stream(rtsp_url):
+                                current_format_channels.append(channel_id)
+
+                        if len(current_format_channels) > 0:
+                            active_channels = current_format_channels
+                            successful_format = low_res_format
+                            auth_mode_used = "ENCODED"
+                            stream_username = encoded_username
+                            stream_password = encoded_password
                             break
 
-                        for password in nvr_passwords:
-                            raw_username = username
-                            raw_password = password
-                            encoded_username = quote(username, safe='')
-                            encoded_password = quote(password, safe='')
+                    if len(active_channels) == 0:
+                        log_message(LOG_FILE_PATH, f"[Utils]: ENCODED credentials failed on {ip}:{port}")
 
-                            auth_mode_used = None
+                if len(active_channels) == 0:
+                    continue
 
-                            log_message(
-                                LOG_FILE_PATH,
-                                f"[Utils]: Trying RAW credentials on {ip}:{port} with {raw_username}:{raw_password}"
-                            )
-                            active_channels, successful_format = attempt_channel_discovery(
-                                ip, port, raw_username, raw_password, substream_format_list
-                            )
-                            if active_channels and successful_format:
-                                auth_mode_used = "RAW"
-                            else:
-                                if encoded_username != raw_username or encoded_password != raw_password:
-                                    log_message(
-                                        LOG_FILE_PATH,
-                                        f"[Utils]: RAW credentials failed on {ip}:{port}. Trying ENCODED fallback {encoded_username}:{encoded_password}"
-                                    )
-                                    active_channels, successful_format = attempt_channel_discovery(
-                                        ip, port, encoded_username, encoded_password, substream_format_list
-                                    )
-                                    if active_channels and successful_format:
-                                        auth_mode_used = "ENCODED"
-                                    else:
-                                        log_message(
-                                            LOG_FILE_PATH,
-                                            f"[Utils]: ENCODED fallback also failed on {ip}:{port} for {username}:{password}"
-                                        )
-                                else:
-                                    log_message(
-                                        LOG_FILE_PATH,
-                                        f"[Utils]: RAW credentials failed on {ip}:{port}. Skipping ENCODED fallback because credentials are unchanged after encoding"
-                                    )
+                log_message(LOG_FILE_PATH, f"[Utils]: SUCCESS with {auth_mode_used} credentials - Found {len(active_channels)} channels on {ip}:{port}")
+                rtsp_urls = []
 
-                            if active_channels and successful_format:
-                                stream_username = raw_username if auth_mode_used == "RAW" else encoded_username
-                                stream_password = raw_password if auth_mode_used == "RAW" else encoded_password
+                for channel_id in active_channels:
+                    rtsp_url = f'rtsp://{stream_username}:{stream_password}@{ip}:{port}{successful_format.replace("{i}", channel_id)}'
+                    rtsp_urls.append(rtsp_url)
 
-                                log_message(
-                                    LOG_FILE_PATH,
-                                    f"[Utils]: SUCCESS with {auth_mode_used} credentials - Found {len(active_channels)} channels on {ip}:{port}"
-                                )
-                                credentials_found = True
-                                nvr_status = NVR_STATUS_ONLINE
+                if ENABLE_FEED_CAPTURE:
+                    log_message(LOG_FILE_PATH, f"[Utils]: Capturing feeds for {len(active_channels)} channel(s)...")
+                    for index in range(len(active_channels)):
+                        channel_id = active_channels[index]
+                        rtsp_url = rtsp_urls[index]
+                        if capture_channel_feed(rtsp_url, nvr_username, nvr_password, ip, port, successful_format, channel_id, image_dir):
+                            log_message(LOG_FILE_PATH, f"[Utils]: Captured feed for channel {channel_id}")
 
-                                rtsp_urls = []
-                                for channel_num in active_channels:
-                                    rtsp_url = f'rtsp://{stream_username}:{stream_password}@{ip}:{port}{successful_format.replace("{i}", str(channel_num))}'
-                                    rtsp_urls.append(rtsp_url)
+                discovered_nvrs_list.append({
+                    "username": nvr_username,
+                    "password": nvr_password,
+                    "ip_address": ip,
+                    "port": port,
+                    "channels": active_channels,
+                    "substream_format": successful_format,
+                    "rtsp_urls": rtsp_urls,
+                    "nvr_status": NVR_STATUS_ONLINE
+                })
 
-                                if ENABLE_FEED_CAPTURE:
-                                    log_message(LOG_FILE_PATH, f"[Utils]: Capturing feeds for {len(active_channels)} channel(s)...")
-                                    for channel_num in active_channels:
-                                        rtsp_url = f'rtsp://{stream_username}:{stream_password}@{ip}:{port}{successful_format.replace("{i}", str(channel_num))}'
-                                        if capture_channel_feed(rtsp_url, username, password, ip, port, successful_format, channel_num, image_dir):
-                                            log_message(LOG_FILE_PATH, f"[Utils]: Captured feed for channel {channel_num}")
-
-                                discovered_nvrs_list.append({
-                                    'edge_device_id': edge_device_id,
-                                    'username': username,
-                                    'password': password,
-                                    'ip_address': ip,
-                                    'port': port,
-                                    'channels': active_channels,
-                                    'substream_format': successful_format,
-                                    'rtsp_urls': rtsp_urls,
-                                    'nvr_status': nvr_status
-                                })
-
-                                break
-                            elif active_channels == [] and successful_format is None:
-                                continue
-
-                    if not credentials_found:
-                        log_message(LOG_FILE_PATH, f"[Utils]: No valid credentials found for {ip}:{port}")
-                        auth_failed_count += 1
-                        nvr_status = NVR_STATUS_NVR_AUTHENTICATION_FAILURE
-
-                        discovered_nvrs_list.append({
-                            'edge_device_id': edge_device_id,
-                            'username': None,
-                            'password': None,
-                            'ip_address': ip,
-                            'port': port,
-                            'channels': 0,
-                            'substream_format': None,
-                            'rtsp_urls': [],
-                            'nvr_status': nvr_status
-                        })
-        
         if len(discovered_nvrs_list) == 0:
-            log_message(LOG_FILE_PATH, "[Utils]: Discovery complete - No NVRs found")
-            return (DISCOVERY_STATUS_NVR_NOT_FOUND, [])
-        
-        online_nvrs = [nvr for nvr in discovered_nvrs_list if nvr['nvr_status'] == NVR_STATUS_ONLINE]
-        
-        if len(online_nvrs) == 0:
-            if auth_failed_count == len(discovered_nvrs_list):
-                log_message(LOG_FILE_PATH, "[Utils]: Discovery complete - Authentication failed for all NVRs")
-                return (DISCOVERY_STATUS_NVR_AUTHENTICATION_FAILURE, discovered_nvrs_list)
-            else:
-                log_message(LOG_FILE_PATH, "[Utils]: Discovery complete - NVRs found but no feeds accessible")
-                return (DISCOVERY_STATUS_NO_FEED, discovered_nvrs_list)
-        
-        log_message(LOG_FILE_PATH, f"[Utils]: Discovery complete - Found {len(online_nvrs)}/{len(discovered_nvrs_list)} NVR(s) with accessible feeds")
+            common.discovery_service_status = common.DISCOVERY_STATUS_NVR_AUTHENTICATION_FAILURE
+            log_message(LOG_FILE_PATH, "[Utils]: Discovery complete - NVR candidates found but no active streams")
+            return (DISCOVERY_STATUS_NVR_AUTHENTICATION_FAILURE, [])
+
+        common.discovery_service_status = common.DISCOVERY_STATUS_READY_TO_ONBOARD
+        log_message(LOG_FILE_PATH, f"[Utils]: Discovery complete - Found {len(discovered_nvrs_list)} NVR(s) with accessible feeds")
         return (DISCOVERY_STATUS_READY_TO_ONBOARD, discovered_nvrs_list)
-        
+
     except Exception as e:
+        common.discovery_service_status = common.DISCOVERY_STATUS_NVR_NOT_FOUND
         log_message(LOG_FILE_PATH, f"[Utils]: ERROR in discover_nvrs: {e}")
         return (DISCOVERY_STATUS_NVR_NOT_FOUND, [])
 
-def update_nvr_status(discovered_nvr_id, nvr_status):
-    payload = {
-        "nvr_status": nvr_status
-    }
-    
-    try:
-        response = requests.patch(f"https://{BASE_BACKEND_URL}/edge-discovered-nvrs/{discovered_nvr_id}", json=payload)
-        
-        if response.status_code == 200:
-            log_message(LOG_FILE_PATH, f"[Utils]: NVR status updated to {nvr_status} for NVR ID: {discovered_nvr_id}")
-            return response.status_code
-        else:
-            log_message(LOG_FILE_PATH, f"[Utils]: Failed to update NVR status: {response.status_code}")
-            return response.status_code
-    
-    except requests.exceptions.RequestException as e:
-        log_message(LOG_FILE_PATH, f"[Utils]: Network error in update_nvr_status: {e}")
-        return 500
-    except Exception as e:
-        log_message(LOG_FILE_PATH, f"[Utils]: Unexpected error in update_nvr_status: {e}")
-        return 500
-
-def send_discovery_heartbeat(edge_device_id, discovered_nvrs):
-    nvrs_payload = []
-    for nvr in discovered_nvrs:
-        nvrs_payload.append({
-            "nvr_id": nvr.get("discovered_nvr_id"),
-            "ip_address": nvr.get("ip_address")
-        })
-    
-    payload = {
-        "edge_device_id": edge_device_id,
-        "nvrs": nvrs_payload
-    }
-    
-    try:
-        response = requests.post(f"https://{BASE_BACKEND_URL}/edge-devices/discovery-heartbeat", json=payload)
-        
-        if response.status_code == 200:
-            log_message(LOG_FILE_PATH, f"[Utils]: Discovery heartbeat sent successfully")
-            return response.status_code
-        else:
-            log_message(LOG_FILE_PATH, f"[Utils]: Failed to send discovery heartbeat: {response.status_code}")
-            return response.status_code
-    
-    except requests.exceptions.RequestException as e:
-        log_message(LOG_FILE_PATH, f"[Utils]: Network error in send_discovery_heartbeat: {e}")
-        return 500
-    except Exception as e:
-        log_message(LOG_FILE_PATH, f"[Utils]: Unexpected error in send_discovery_heartbeat: {e}")
-        return 500
-
-def heartbeat_monitor(edge_device_id, edge_device_data, nvr_usernames, nvr_passwords, substream_format_list):
+def heartbeat_monitor(discovered_nvrs):
     log_message(LOG_FILE_PATH, "[Utils]: Starting heartbeat monitor...")
-    
+
     while True:
         try:
             time.sleep(HEARTBEAT_INTERVAL_SECONDS)
-            
-            log_message(LOG_FILE_PATH, "[Utils]: Sending heartbeat...")
-            
-            # Rotate log files if needed
             rotate_log_files(LOG_FILE_PATH)
-            
-            status_code, edge_device_data, discovered_nvrs = get_edge_device(edge_device_id)
-            
-            if status_code not in [200, 201]:
-                log_message(LOG_FILE_PATH, f"[Utils]: Failed to get device data for heartbeat: {status_code}")
-                continue
-            
-            if len(discovered_nvrs) == 0:
-                log_message(LOG_FILE_PATH, "[Utils]: No NVRs to monitor")
-                send_discovery_heartbeat(edge_device_id, [])
-                continue
-            
             log_message(LOG_FILE_PATH, f"[Utils]: Monitoring {len(discovered_nvrs)} NVR(s)...")
-            
-            nvr_failures = []
-            online_nvrs = []
-            
+
+            rediscovery_required = False
+            rediscovery_username = ""
+            rediscovery_password = ""
+
             for nvr in discovered_nvrs:
-                nvr_status = verify_nvr_feed(nvr)
-                
-                if nvr_status != nvr.get('nvr_status'):
-                    log_message(LOG_FILE_PATH, f"[Utils]: NVR {nvr['ip_address']}:{nvr['port']} status changed: {nvr.get('nvr_status')} -> {nvr_status}")
-                    
-                    if 'discovered_nvr_id' in nvr:
-                        update_nvr_status(nvr['discovered_nvr_id'], nvr_status)
-                
-                if nvr_status != NVR_STATUS_ONLINE:
-                    nvr_failures.append(nvr)
+                rtsp_urls = nvr.get("rtsp_urls", [])
+                test_limit = min(3, len(rtsp_urls))
+                successful_tests = 0
+
+                for index in range(test_limit):
+                    if test_rtsp_stream(rtsp_urls[index]):
+                        successful_tests += 1
+
+                if successful_tests >= 2 or (test_limit == 1 and successful_tests == 1):
+                    new_status = NVR_STATUS_ONLINE
                 else:
-                    online_nvrs.append(nvr)
-            
-            send_discovery_heartbeat(edge_device_id, online_nvrs)
-            
-            if len(nvr_failures) > 0:
-                log_message(LOG_FILE_PATH, f"[Utils]: {len(nvr_failures)} NVR(s) failed verification - Starting rediscovery...")
-                
-                update_discovery_status(edge_device_id, DISCOVERY_STATUS_DISCOVERING)
-                
-                status_code, nvr_models_data, substream_format_list_new = get_nvr_models()
-                
-                if status_code == 200:
-                    discovery_status, discovered_nvrs_list = discover_nvrs(
-                        edge_device_id,
-                        edge_device_data["nvr_usernames"],
-                        edge_device_data["nvr_passwords"],
-                        substream_format_list_new
-                    )
-                    
-                    log_message(LOG_FILE_PATH, f"[Utils]: Rediscovery completed with status: {discovery_status}")
-                    
-                    update_discovery_status(edge_device_id, discovery_status)
-                    
-                    if len(discovered_nvrs_list) > 0:
-                        post_discovered_nvrs(discovered_nvrs_list)
-            else:
-                log_message(LOG_FILE_PATH, "[Utils]: All NVRs online - Heartbeat successful")
-                
+                    ping_result = subprocess.run(["ping", "-c", "1", "-W", "1", nvr["ip_address"]], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+                    if ping_result.returncode == 0:
+                        new_status = NVR_STATUS_NO_FEED
+                    else:
+                        new_status = NVR_STATUS_OFFLINE
+
+                old_status = nvr.get("nvr_status")
+                nvr["nvr_status"] = new_status
+
+                log_message(LOG_FILE_PATH, f"[Utils]: NVR {nvr['ip_address']}:{nvr['port']} is {new_status} ({successful_tests}/{test_limit} streams verified)")
+
+                if old_status != new_status:
+                    log_message(LOG_FILE_PATH, f"[Utils]: NVR {nvr['ip_address']}:{nvr['port']} status changed: {old_status} -> {new_status}")
+
+                if new_status == NVR_STATUS_NO_FEED or new_status == NVR_STATUS_OFFLINE:
+                    if not rediscovery_required:
+                        rediscovery_username = nvr.get("username", "")
+                        rediscovery_password = nvr.get("password", "")
+                    rediscovery_required = True
+
+            if rediscovery_required:
+                log_message(LOG_FILE_PATH, "[Utils]: NVR failure detected. Starting rediscovery...")
+                rediscovery_status, rediscovered_nvrs = discover_nvrs(rediscovery_username, rediscovery_password)
+
+                if rediscovery_status == DISCOVERY_STATUS_READY_TO_ONBOARD and len(rediscovered_nvrs) > 0:
+                    old_ips = set()
+                    new_ips = set()
+
+                    for nvr in discovered_nvrs:
+                        old_ips.add(nvr["ip_address"])
+
+                    for nvr in rediscovered_nvrs:
+                        new_ips.add(nvr["ip_address"])
+
+                    removed_ips = sorted(old_ips - new_ips)
+                    added_ips = sorted(new_ips - old_ips)
+
+                    if len(removed_ips) == 1 and len(added_ips) == 1:
+                        log_message(LOG_FILE_PATH, f"[Utils]: NVR IP changed: {removed_ips[0]} -> {added_ips[0]}")
+                    else:
+                        if len(removed_ips) > 0:
+                            log_message(LOG_FILE_PATH, f"[Utils]: NVR IPs no longer present: {removed_ips}")
+                        if len(added_ips) > 0:
+                            log_message(LOG_FILE_PATH, f"[Utils]: New NVR IPs discovered: {added_ips}")
+
+                    discovered_nvrs[:] = rediscovered_nvrs
+                    if len(removed_ips) > 0 or len(added_ips) > 0:
+                        common.discovery_service_status = common.DISCOVERY_STATUS_IP_CHANGED
+                    else:
+                        common.discovery_service_status = common.DISCOVERY_STATUS_READY_TO_ONBOARD
+                    log_message(LOG_FILE_PATH, f"[Utils]: Rediscovery succeeded. Replaced in-memory list with {len(discovered_nvrs)} NVR(s)")
+                else:
+                    log_message(LOG_FILE_PATH, f"[Utils]: Rediscovery failed with status {rediscovery_status}. Keeping the existing NVR list")
+
         except Exception as e:
             log_message(LOG_FILE_PATH, f"[Utils]: ERROR in heartbeat_monitor: {e}")
             time.sleep(HEARTBEAT_INTERVAL_SECONDS)
@@ -716,38 +366,6 @@ def scan_ports_with_nmap(ip, port_spec):
         return []
 
 
-ZERO_PADDED_FORMATS = {'/Preview_{i}_main', '/Preview_{i}_sub', '/live{i}_low', '/live{i}_rec'}
-
-def attempt_channel_discovery(ip, port, encoded_username, encoded_password, substream_format_list):
-    log_message(LOG_FILE_PATH, f"[Utils]: Discovering channels on {ip}:{port}...")
-
-    for substream in substream_format_list:
-        log_message(LOG_FILE_PATH, f"[Utils]: Testing substream format: {substream}")
-        active_channels = []
-
-        # /Preview_{i}_main and /Preview_{i}_sub use zero-padded two-digit channel
-        # indices starting from 00 (e.g. 00, 01, ..., 09, 10, ...)
-        if substream in ZERO_PADDED_FORMATS:
-            channel_ids = [f"{i:02d}" for i in range(0, MAX_CHANNELS)]
-        else:
-            channel_ids = [str(i) for i in range(1, MAX_CHANNELS + 1)]
-
-        for ch in channel_ids:
-            if encoded_username or encoded_password:
-                rtsp_url = f'rtsp://{encoded_username}:{encoded_password}@{ip}:{port}{substream.replace("{i}", ch)}'
-            else:
-                rtsp_url = f'rtsp://{ip}:{port}{substream.replace("{i}", ch)}'
-            if test_rtsp_stream(rtsp_url):
-                log_message(LOG_FILE_PATH, f"[Utils]: Channel {ch} is active")
-                active_channels.append(ch)
-
-        if active_channels:
-            log_message(LOG_FILE_PATH, f"[Utils]: Found {len(active_channels)} active channel(s) with format: {substream}")
-            return active_channels, substream
-
-    log_message(LOG_FILE_PATH, f"[Utils]: No active channels found on {ip}:{port}")
-    return [], None
-
 def test_rtsp_stream(rtsp_url):
     # Suppress OpenCV warnings
     import os
@@ -758,10 +376,11 @@ def test_rtsp_stream(rtsp_url):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         try:
-            cap = cv2.VideoCapture(rtsp_url)
-            # Set timeouts for faster testing
-            cap.set(cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, 3000)
-            cap.set(cv2.CAP_PROP_READ_TIMEOUT_MSEC, 3000)
+            timeout_params = [
+                cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, 3000,
+                cv2.CAP_PROP_READ_TIMEOUT_MSEC, 3000
+            ]
+            cap = cv2.VideoCapture(rtsp_url, cv2.CAP_FFMPEG, timeout_params)
             
             if cap.isOpened():
                 # Try to read a frame to verify the stream is actually working
